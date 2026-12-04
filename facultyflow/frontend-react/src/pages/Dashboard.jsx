@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { getDashboard, getUser } from '../api.js'
+import { getDashboard, getHodDashboard, getUser } from '../api.js'
 import { useCourse } from '../context/CourseContext.jsx'
 import ThreeHoloSphere from '../components/ThreeHoloSphere.jsx'
 
@@ -9,12 +9,16 @@ export default function Dashboard() {
   const user = getUser()
   const { setActiveCourseId } = useCourse()
   const [data, setData] = useState([])
+  const [hod, setHod] = useState(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
 
   useEffect(() => {
-    getDashboard()
-      .then(setData)
+    Promise.all([getDashboard(), getHodDashboard().catch(() => null)])
+      .then(([dash, hodRes]) => {
+        setData(dash)
+        setHod(hodRes)
+      })
       .catch(ex => setErr(ex.message))
       .finally(() => setLoading(false))
   }, [])
@@ -201,6 +205,40 @@ export default function Dashboard() {
           </div>
         )}
       </div>
+
+      {/* HOD Risk Heatmap & Action Queue */}
+      {hod && (
+        <div className="card flex flex-col gap-3">
+          <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-border">
+            <div>
+              <h2 className="text-sm font-bold text-text">Early-Warning Risk Heatmap &amp; Pending Actions</h2>
+              <p className="text-xs text-text-2">Live 4-tier distribution (Green / Yellow / Orange / Red) across courses</p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="badge badge-critical">Red Alerts: {hod.red_alert_students}</span>
+              <span className="badge badge-advisory">Low CIE: {hod.low_cie_students}</span>
+              <span className="badge badge-safe">Open Interventions: {hod.open_interventions}</span>
+              <span className="badge">Pending Corrections: {hod.pending_correction_requests}</span>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {hod.course_heatmap?.map(h => (
+              <div key={h.course_id} className="p-3 rounded-lg border border-border bg-surface-2 flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-bold text-accent">{h.course_code}</span>
+                  <span className="text-xs text-text-2 truncate max-w-[160px]">{h.course_name}</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-[0.7rem] font-semibold">
+                  <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">Green: {h.Green}</span>
+                  <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800">Yellow: {h.Yellow}</span>
+                  <span className="px-2 py-0.5 rounded bg-orange-100 text-orange-800">Orange: {h.Orange}</span>
+                  <span className="px-2 py-0.5 rounded bg-red-100 text-red-800">Red: {h.Red}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

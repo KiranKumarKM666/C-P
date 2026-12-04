@@ -4,30 +4,30 @@
 
 @layer base {
   :root {
-    --bg: #f5f4f0;
+    --bg: #f7f5f0;
     --surface: #ffffff;
-    --surface2: #f9f8f6;
-    --border: #e2ddd8;
-    --border2: #ccc8c2;
-    --text: #1c1917;
+    --surface2: #faf9f6;
+    --border: #e6e2da;
+    --border2: #d2cdc4;
+    --text: #181614;
     --text2: #57534e;
-    --text3: #a8a29e;
-    --accent: #2d6a4f;
-    --accent2: #40916c;
-    --accent-light: #d8f3dc;
-    --red: #c0392b;
-    --red-light: #fde8e8;
-    --orange: #c05621;
-    --orange-light: #fef3e2;
-    --amber: #92400e;
-    --amber-light: #fef9c3;
-    --green: #166534;
-    --green-light: #dcfce7;
-    --shadow: 0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.04);
-    --shadow-md: 0 4px 12px rgba(0,0,0,0.08), 0 2px 4px rgba(0,0,0,0.04);
-    --shadow-lg: 0 10px 30px rgba(0,0,0,0.12), 0 4px 10px rgba(0,0,0,0.06);
-    --radius: 10px;
-    --radius-sm: 6px;
+    --text3: #9c958d;
+    --accent: #1f5c42;
+    --accent2: #2d7a59;
+    --accent-light: #e2f3ea;
+    --red: #b91c1c;
+    --red-light: #fef2f2;
+    --orange: #c2410c;
+    --orange-light: #fff7ed;
+    --amber: #a16207;
+    --amber-light: #fefce8;
+    --green: #15803d;
+    --green-light: #f0fdf4;
+    --shadow: 0 1px 2px rgba(24,22,20,0.04), 0 4px 12px rgba(24,22,20,0.03);
+    --shadow-md: 0 6px 20px rgba(24,22,20,0.07), 0 2px 6px rgba(24,22,20,0.04);
+    --shadow-lg: 0 14px 36px rgba(24,22,20,0.10), 0 4px 12px rgba(24,22,20,0.05);
+    --radius: 14px;
+    --radius-sm: 8px;
   }
 
   :root[data-theme='dark'] {
@@ -99,8 +99,17 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 1.25rem;
+    padding: 1.35rem;
     box-shadow: var(--shadow);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    animation: fadeUp 0.3s ease both;
+  }
+  .card:hover {
+    box-shadow: var(--shadow-md);
+  }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
   }
   .card-flat {
     background: var(--surface2);

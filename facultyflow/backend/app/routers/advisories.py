@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..auth import get_course_for_user, get_current_user, require_role
+from ..config import SETTINGS
 from ..database import get_db
-from ..models import Advisory, Course, Student, User
-from ..schemas import ApproveIn, DraftIn
+from ..models import Advisory, Course, Intervention, Student, User
+from ..schemas import ApproveIn, DraftIn, InterventionIn, InterventionUpdateIn
 from ..services import ai
 from ..services.analytics import course_summary, strip_internal
 
@@ -25,14 +26,43 @@ def draft(body: DraftIn, db: Session = Depends(get_db),
                if r["student_id"] == student.student_id)
     result = ai.generate_draft(student.name, course.course_name,
                                row["attendance_pct"], row["cie_pct"], body.issue_type)
-    adv = Advisory(student_id=student.student_id, course_id=course.course_id,
-                   issue_type=body.issue_type, ai_draft=result["draft"])
+    why_list = row["reasons"] or [f"Attendance: {row['attendance_pct']}% (required: {SETTINGS['critical_below']:g}%)"]
+    impact_lines = []
+    if row["attendance_pct"] is not None and row["attendance_pct"] < SETTINGS["critical_below"]:
+        impact_lines.append("Student may become ineligible for exams due to attendance deficit.")
+    if row["cie_pct"] is not None and row["cie_pct"] < SETTINGS["cie_cutoff"]:
+        impact_lines.append("CIE performance is below the required cutoff.")
+    if not impact_lines:
+        impact_lines.append("Early academic intervention recommended to prevent further decline.")
+    actions = [
+        "1. Schedule mentor meeting within 2 days.",
+        "2. Assign targeted revision work for weak topics.",
+        "3. Monitor attendance and CIE progress for the next 2 weeks.",
+        "4. Escalate to HOD if no improvement is observed.",
+    ]
+    structured_draft = (
+        f"Student: {student.name} ({student.usn}) | Course: {course.course_code}\n"
+        f"Risk Level: {row['risk_level']}\n\n"
+        f"Why flagged:\n- " + "\n- ".join(why_list) + "\n\n"
+        f"Possible impact:\n- " + "\n- ".join(impact_lines) + "\n\n"
+        f"Recommended actions:\n" + "\n".join(actions)
+    )
+    adv = Advisory(
+        student_id=student.student_id, course_id=course.course_id,
+        issue_type=body.issue_type, risk_level=row["risk_level"],
+        why_flagged="\n".join(why_list), possible_impact="\n".join(impact_lines),
+        recommended_actions="\n".join(actions),
+        ai_draft=structured_draft, generated_by=user.name,
+    )
     db.add(adv)
     db.commit()
-    return {"advisory_id": adv.advisory_id, "ai_draft": result["draft"],
-            "draft": result["draft"],
-            "provider": result["provider"], "warnings": result["warnings"],
-            "attendance_pct": row["attendance_pct"], "cie_pct": row["cie_pct"]}
+    return {
+        "advisory_id": adv.advisory_id, "ai_draft": structured_draft,
+        "draft": structured_draft, "risk_level": row["risk_level"],
+        "why_flagged": why_list, "possible_impact": impact_lines, "recommended_actions": actions,
+        "provider": result["provider"], "warnings": result["warnings"],
+        "attendance_pct": row["attendance_pct"], "cie_pct": row["cie_pct"],
+    }
 
 
 @router.post("/advisories/{advisory_id}/approve")
@@ -45,6 +75,8 @@ def approve(advisory_id: int, body: ApproveIn, db: Session = Depends(get_db),
     if not body.final_message.strip():
         raise HTTPException(400, "Message cannot be empty")
     adv.final_message = body.final_message.strip()   # AI draft kept separately (audit trail)
+    adv.edited_by = user.name
+    adv.approved_by = user.name
     adv.faculty_approved = True
     adv.approved_at = datetime.now(timezone.utc)
     db.commit()
@@ -113,3 +145,70 @@ def my_records(db: Session = Depends(get_db), user: User = Depends(require_role(
         })
     # Return in a wrapper the React StudentPortal expects: { courses: [...] }
     return {"courses": out}
+
+
+@router.post("/interventions", status_code=201)
+def create_intervention(body: InterventionIn, db: Session = Depends(get_db),
+                        user: User = Depends(require_role(*STAFF))):
+    get_course_for_user(db, user, body.course_id)
+    student = db.get(Student, body.student_id)
+    if not student or student.course_id != body.course_id:
+        raise HTTPException(404, "Student not found in this course")
+    inv = Intervention(
+        advisory_id=body.advisory_id, student_id=body.student_id, course_id=body.course_id,
+        issue=body.issue.strip(), risk_level=body.risk_level, action=body.action.strip(),
+        assigned_to=body.assigned_to.strip(), due_date=body.due_date,
+        follow_up_date=body.follow_up_date, notes=body.notes, created_by=user.name,
+    )
+    db.add(inv)
+    if body.advisory_id:
+        adv = db.get(Advisory, body.advisory_id)
+        if adv:
+            adv.assigned_action = body.action.strip()
+    db.commit()
+    return {"intervention_id": inv.intervention_id, "status": inv.status}
+
+
+@router.get("/courses/{course_id}/interventions")
+def list_interventions(course_id: int, db: Session = Depends(get_db),
+                       user: User = Depends(require_role(*STAFF))):
+    get_course_for_user(db, user, course_id)
+    rows = (db.query(Intervention, Student)
+            .join(Student, Student.student_id == Intervention.student_id)
+            .filter(Intervention.course_id == course_id)
+            .order_by(Intervention.created_at.desc()).all())
+    return [{
+        "intervention_id": inv.intervention_id, "advisory_id": inv.advisory_id,
+        "student_id": inv.student_id, "usn": s.usn, "student_name": s.name,
+        "issue": inv.issue, "risk_level": inv.risk_level, "action": inv.action,
+        "assigned_to": inv.assigned_to,
+        "due_date": inv.due_date.isoformat() if inv.due_date else None,
+        "status": inv.status,
+        "follow_up_date": inv.follow_up_date.isoformat() if inv.follow_up_date else None,
+        "outcome": inv.outcome, "notes": inv.notes, "created_by": inv.created_by,
+        "created_at": inv.created_at.isoformat() if inv.created_at else None,
+    } for inv, s in rows]
+
+
+@router.patch("/interventions/{intervention_id}")
+def update_intervention(intervention_id: int, body: InterventionUpdateIn, db: Session = Depends(get_db),
+                        user: User = Depends(require_role(*STAFF))):
+    inv = db.get(Intervention, intervention_id)
+    if not inv:
+        raise HTTPException(404, "Intervention not found")
+    get_course_for_user(db, user, inv.course_id)
+    if body.status is not None:
+        inv.status = body.status
+    if body.outcome is not None:
+        inv.outcome = body.outcome
+    if body.follow_up_date is not None:
+        inv.follow_up_date = body.follow_up_date
+    if body.notes is not None:
+        inv.notes = body.notes
+    inv.updated_at = datetime.now(timezone.utc)
+    if inv.status == "Completed" and inv.advisory_id:
+        adv = db.get(Advisory, inv.advisory_id)
+        if adv:
+            adv.follow_up_completed = True
+    db.commit()
+    return {"intervention_id": inv.intervention_id, "status": inv.status, "outcome": inv.outcome}

@@ -39,13 +39,14 @@ class StudentCreate(BaseModel):
 
 class AttendanceRecord(BaseModel):
     student_id: int
-    status: Literal["Present", "Absent"]
+    status: Literal["Present", "Absent", "Late", "On Duty"]
     reason: Optional[str] = None
 
 
 class AttendanceIn(BaseModel):
     course_id: int
     date: dt.date
+    period: int = Field(default=1, ge=1, le=10)
     records: List[AttendanceRecord] = Field(min_length=1)
 
     @field_validator("date")
@@ -154,3 +155,44 @@ class PasswordResetRequestIn(BaseModel):
 
 class PasswordResetResolveIn(BaseModel):
     new_password: str = Field(min_length=6)
+
+
+class AttendanceEditIn(BaseModel):
+    status: Literal["Present", "Absent", "Late", "On Duty"]
+    reason: str = Field(min_length=2)
+
+
+class MarkEditIn(BaseModel):
+    marks_obtained: Optional[float] = Field(default=None, ge=0)
+    is_absent: bool = False
+    reason: str = Field(min_length=2)
+
+
+class CorrectionRequestIn(BaseModel):
+    requested_marks: float = Field(ge=0)
+    reason: str = Field(min_length=2)
+
+
+class CorrectionReviewIn(BaseModel):
+    action: Literal["approve", "reject"]
+    review_note: Optional[str] = None
+
+
+class InterventionIn(BaseModel):
+    advisory_id: Optional[int] = None
+    student_id: int
+    course_id: int
+    issue: str = Field(min_length=2)
+    risk_level: str = "High"
+    action: str = Field(min_length=2)
+    assigned_to: str = Field(min_length=2)
+    due_date: Optional[dt.date] = None
+    follow_up_date: Optional[dt.date] = None
+    notes: Optional[str] = None
+
+
+class InterventionUpdateIn(BaseModel):
+    status: Optional[Literal["Pending", "In Progress", "Completed"]] = None
+    outcome: Optional[Literal["Pending", "Attendance improved", "No improvement", "Escalated"]] = None
+    follow_up_date: Optional[dt.date] = None
+    notes: Optional[str] = None

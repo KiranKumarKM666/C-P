@@ -88,7 +88,11 @@ export default function Attendance() {
       fd.append('file', file)
       const res = await uploadAttendance(courseId, fd)
       setMsg(`✓ Bulk Upload: ${res.imported} imported, ${res.updated} updated${res.errors?.length ? ` (${res.errors.length} skipped)` : ''}`)
-      await loadData()
+      if (res.dates && res.dates.length > 0 && res.dates[0] !== date) {
+        setDate(res.dates[0])
+      } else {
+        await loadData()
+      }
     } catch (ex) {
       setErr(ex.message)
     } finally {
@@ -212,34 +216,33 @@ export default function Attendance() {
                 </thead>
                 <tbody>
                   {students.map(s => {
-                    const isPresent = records[s.student_id] === 'Present'
+                    const st = records[s.student_id] || 'Present'
+                    const badgeCls = st === 'Present' ? 'badge-safe' : st === 'Absent' ? 'badge-critical' : 'badge-advisory'
                     return (
                       <tr key={s.student_id} className="hover:bg-surface-2 transition-colors">
                         <td className="font-mono text-xs font-semibold text-text">{s.usn}</td>
                         <td className="font-medium text-text">{s.name}</td>
                         <td className="text-center">
-                          <button
-                            type="button"
-                            onClick={() => setRecords(prev => ({
-                              ...prev,
-                              [s.student_id]: isPresent ? 'Absent' : 'Present'
-                            }))}
-                            className={`badge px-3 py-1 cursor-pointer transition-all uppercase text-[0.7rem] ${
-                              isPresent ? 'badge-safe' : 'badge-critical'
-                            }`}
+                          <select
+                            value={st}
+                            onChange={e => setRecords(prev => ({ ...prev, [s.student_id]: e.target.value }))}
+                            className={`badge px-2.5 py-1 cursor-pointer uppercase text-[0.7rem] border-0 ${badgeCls}`}
                           >
-                            {isPresent ? '✓ Present' : '✕ Absent'}
-                          </button>
+                            <option value="Present">✓ Present</option>
+                            <option value="Absent">✕ Absent</option>
+                            <option value="Late">⏱ Late</option>
+                            <option value="On Duty">★ On Duty</option>
+                          </select>
                         </td>
                         <td>
-                          {isPresent ? (
+                          {st === 'Present' ? (
                             <span className="text-xs text-text-3">—</span>
                           ) : (
                             <input
                               className="inp py-1.5 text-xs"
                               value={reasons[s.student_id] || ''}
                               onChange={e => setReasons(prev => ({ ...prev, [s.student_id]: e.target.value }))}
-                              placeholder="Reason for absence"
+                              placeholder="Reason (medical, duty, late...)"
                             />
                           )}
                         </td>

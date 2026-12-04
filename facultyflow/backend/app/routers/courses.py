@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
-from ..auth import get_course_for_user, require_role
+from ..auth import get_course_for_user, hash_password, require_role
 from ..database import get_db
 from ..models import Advisory, Attendance, Course, Mark, Student, User
 from ..schemas import CourseCreate, StudentCreate
@@ -58,10 +58,13 @@ def add_student(course_id: int, body: StudentCreate, db: Session = Depends(get_d
     usn = body.usn.strip().upper()
     if db.query(Student).filter(Student.usn == usn, Student.course_id == course_id).first():
         raise HTTPException(409, f"USN {usn} already exists")
-    s = Student(usn=usn, name=body.name.strip(), email=(body.email or None), course_id=course_id)
+    s = Student(usn=usn, name=body.name.strip(), email=(body.email or f"{usn.lower()}@student.college.edu"), course_id=course_id)
     db.add(s)
+    stu_email = s.email.strip().lower()
+    if not db.query(User).filter(User.email == stu_email).first():
+        db.add(User(name=s.name, email=stu_email, password_hash=hash_password("student123"), role="student"))
     db.commit()
-    return {"student_id": s.student_id, "usn": s.usn, "name": s.name}
+    return {"student_id": s.student_id, "usn": s.usn, "name": s.name, "login_email": stu_email}
 
 
 @router.delete("/courses/{course_id}/students/{student_id}")

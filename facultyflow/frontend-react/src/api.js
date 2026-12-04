@@ -142,3 +142,32 @@ export const updateSettings = (body) => request('PUT', '/settings', body)
 
 // ─── Templates ───────────────────────────────────────────────────────────────
 export const getTemplate = (type) => downloadFile(`/templates/${type}`)
+
+// ─── Day 1-4 Extensions: Preview/Commit, Audit, Corrections, Interventions, HOD ─
+export const previewAttendance = (cid, fd) => request('POST', `/attendance/preview?course_id=${cid}`, fd, true)
+export const commitAttendance = (cid, records) => request('POST', `/attendance/commit?course_id=${cid}`, records)
+export const editAttendance = (id, body) => request('PATCH', `/attendance/${id}`, body)
+export const lockAttendance = (cid, date) => request('POST', `/courses/${cid}/attendance/lock?date=${date}`)
+export const getAttendanceAudit = (cid) => request('GET', `/courses/${cid}/attendance/audit`)
+
+export const previewMarks = (cid, fd) => request('POST', `/marks/preview?course_id=${cid}`, fd, true)
+export const commitMarks = (cid, records) => request('POST', `/marks/commit?course_id=${cid}`, records)
+export const editMark = (id, body) => request('PATCH', `/marks/${id}`, body)
+export const lockMarks = (cid, assessment) => request('POST', `/courses/${cid}/marks/lock?assessment_name=${encodeURIComponent(assessment)}`)
+export const requestMarkCorrection = (id, body) => request('POST', `/marks/${id}/correction-request`, body)
+export const getCorrectionRequests = (cid) => request('GET', cid ? `/correction-requests?course_id=${cid}` : '/correction-requests')
+export const reviewCorrectionRequest = (rid, body) => request('POST', `/correction-requests/${rid}/review`, body)
+export const getMarksAudit = (cid) => request('GET', `/courses/${cid}/marks/audit`)
+
+export const createIntervention = (body) => request('POST', '/interventions', body)
+export const getInterventions = (cid) => request('GET', `/courses/${cid}/interventions`)
+export const updateIntervention = (id, body) => request('PATCH', `/interventions/${id}`, body)
+
+export const getHodDashboard = () => request('GET', '/hod/dashboard')
+
+// ─── Assistant & WhatsApp ─────────────────────────────────────────────────────
+export const queryAssistant = (query, course_id = null) => request('POST', '/assistant/query', { query, course_id })
+export const draftWhatsApp = (body) => request('POST', '/whatsapp/draft', body)
+export const approveWhatsApp = (id) => request('POST', `/whatsapp/${id}/approve`)
+export const sendWhatsApp = (id) => request('POST', `/whatsapp/${id}/send`)
+export const getCourseWhatsApp = (cid) => request('GET', `/courses/${cid}/whatsapp`)

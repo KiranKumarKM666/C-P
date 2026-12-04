@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { getUser } from '../api.js'
+import { getUser, queryAssistant } from '../api.js'
 
 const KB = [
   { q: ['attendance','present','absent'], a: 'Go to a course → Attendance tab. Mark each student Present/Absent and hit Save, or upload a CSV via "Bulk Upload".' },
@@ -27,6 +27,7 @@ export default function Chatbot() {
     { role: 'bot', text: `Hi ${user?.name?.split(' ')[0] || 'there'}! 👋 I'm your FacultyFlow assistant. How can I help?` }
   ])
   const [input, setInput] = useState('')
+  const [listening, setListening] = useState(false)
   const bottomRef = useRef(null)
 
   useEffect(() => {
@@ -35,12 +36,59 @@ export default function Chatbot() {
 
   if (!user) return null
 
-  const send = () => {
-    const text = input.trim()
+  const speak = (text) => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+      const u = new SpeechSynthesisUtterance(text)
+      window.speechSynthesis.speak(u)
+    }
+  }
+
+  const send = async (overrideText) => {
+    const text = (overrideText ?? input).trim()
     if (!text) return
-    const answer = findAnswer(text)
-    setMsgs(m => [...m, { role: 'user', text }, { role: 'bot', text: answer }])
+    setMsgs(m => [...m, { role: 'user', text }])
     setInput('')
+    if (user.role === 'student') {
+      const answer = findAnswer(text)
+      setMsgs(m => [...m, { role: 'bot', text: answer }])
+      return
+    }
+    try {
+      const res = await queryAssistant(text)
+      let reply = res.answer
+      if (res.data && res.data.length > 0) {
+        const preview = res.data.slice(0, 5).map(d => d.usn ? `${d.usn} (${d.name})` : JSON.stringify(d)).join(', ')
+        reply += `\n\nData: ${preview}${res.data.length > 5 ? ` (+${res.data.length - 5} more)` : ''}`
+      }
+      if (res.sources && res.sources.length > 0) {
+        reply += `\n\nSource: ${res.sources.join('; ')}`
+      }
+      setMsgs(m => [...m, { role: 'bot', text: reply }])
+      if (overrideText) speak(res.answer)
+    } catch {
+      const answer = findAnswer(text)
+      setMsgs(m => [...m, { role: 'bot', text: answer }])
+    }
+  }
+
+  const startVoice = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SR) {
+      setMsgs(m => [...m, { role: 'bot', text: 'Voice input is not supported in this browser.' }])
+      return
+    }
+    const rec = new SR()
+    rec.lang = 'en-US'
+    setListening(true)
+    rec.onresult = (e) => {
+      const transcript = e.results[0][0].transcript
+      setListening(false)
+      send(transcript)
+    }
+    rec.onerror = () => setListening(false)
+    rec.onend = () => setListening(false)
+    rec.start()
   }
 
   return (

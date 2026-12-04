@@ -31,10 +31,10 @@ OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
 AI_TIMEOUT = float(os.getenv("AI_TIMEOUT", "20"))
 
-# Configurable rule thresholds (admin can change via PUT /settings)
+# Configurable rule thresholds (admin/HOD can change via PUT /settings)
 SETTINGS = {
-    "critical_below": 75.0,   # attendance below this -> Critical
-    "advisory_upto": 85.0,    # attendance up to this (inclusive) -> Advisory
+    "critical_below": 75.0,   # attendance below this -> Critical / minimum attendance %
+    "advisory_upto": 85.0,    # attendance up to this (inclusive) -> Yellow/Advisory
     "cie_cutoff": 40.0,       # CIE % below this -> low marks
     "drop_points": 20.0,      # fall of more than this between assessments
 }

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
-import { getStudents, getMarks, saveMarks, uploadMarks, getTemplate } from '../api.js'
+import { getStudents, getMarks, saveMarks, uploadMarks, getTemplate, editMark, requestMarkCorrection } from '../api.js'
 import { useCourse } from '../context/CourseContext.jsx'
 
 export default function Marks() {
@@ -339,17 +339,49 @@ export default function Marks() {
                     <tr key={r.student_id}>
                       <td className="font-mono text-xs font-semibold text-text">{r.usn}</td>
                       <td className="font-medium text-text">{r.name}</td>
-                      {marksTable.assessments.map(a => (
-                        <td key={a} className="text-center font-mono text-xs">
-                          {r.cells[a] === 'AB' ? (
-                            <span className="badge badge-critical text-[0.65rem]">AB</span>
-                          ) : r.cells[a] != null ? (
-                            <span className="font-semibold text-text">{r.cells[a]}</span>
-                          ) : (
-                            <span className="text-text-3">—</span>
-                          )}
-                        </td>
-                      ))}
+                      {marksTable.assessments.map(a => {
+                        const markId = r.mark_ids?.[a]
+                        const isLocked = r.locked?.[a]
+                        return (
+                          <td key={a} className="text-center font-mono text-xs">
+                            <button
+                              type="button"
+                              title={markId ? (isLocked ? 'Locked — click to request correction' : 'Click to edit mark') : 'No mark yet'}
+                              disabled={!markId}
+                              onClick={async () => {
+                                if (!markId) return
+                                const val = window.prompt(`Enter new marks for ${r.name} (${a})${isLocked ? ' [LOCKED - Correction Request]' : ''}:`, r.cells[a]?.split('/')[0] || '')
+                                if (val === null) return
+                                const reason = window.prompt('Reason for change:', 'Marks correction')
+                                if (!reason) return
+                                try {
+                                  const num = parseFloat(val)
+                                  if (Number.isNaN(num)) return alert('Enter a valid number')
+                                  if (isLocked) {
+                                    await requestMarkCorrection(markId, { requested_marks: num, reason })
+                                    setMsg(`✓ Correction request submitted for ${r.name} (${a})`)
+                                  } else {
+                                    await editMark(markId, { marks_obtained: num, is_absent: false, reason })
+                                    setMsg(`✓ Updated ${r.name} (${a}) to ${num}`)
+                                  }
+                                  await loadData()
+                                } catch (ex) {
+                                  setErr(ex.message)
+                                }
+                              }}
+                              className="px-2 py-1 rounded hover:bg-surface-2 transition-colors cursor-pointer disabled:cursor-default"
+                            >
+                              {r.cells[a] === 'AB' ? (
+                                <span className="badge badge-critical text-[0.65rem]">AB</span>
+                              ) : r.cells[a] != null ? (
+                                <span className="font-semibold text-text underline decoration-dotted underline-offset-2">{r.cells[a]} {isLocked ? '🔒' : '✎'}</span>
+                              ) : (
+                                <span className="text-text-3">—</span>
+                              )}
+                            </button>
+                          </td>
+                        )
+                      })}
                       <td>
                         {cie != null ? (
                           <div className="flex flex-col gap-1 items-center">
