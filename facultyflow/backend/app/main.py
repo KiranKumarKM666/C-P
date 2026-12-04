@@ -19,6 +19,41 @@ logger = logging.getLogger("facultyflow")
 
 Base.metadata.create_all(bind=engine)
 
+# Ensure new columns exist on existing SQLite and Postgres tables.
+try:
+    from sqlalchemy import inspect as _sa_inspect
+    _insp = _sa_inspect(engine)
+    _migrations = {
+        "attendance": [
+            ("reason", "VARCHAR(240)"),
+            ("period", "INTEGER NOT NULL DEFAULT 1"),
+            ("is_locked", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ],
+        "marks": [
+            ("is_locked", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ],
+        "advisories": [
+            ("risk_level", "VARCHAR(20) NOT NULL DEFAULT 'Yellow'"),
+            ("why_flagged", "TEXT"),
+            ("possible_impact", "TEXT"),
+            ("recommended_actions", "TEXT"),
+            ("generated_by", "VARCHAR(100)"),
+            ("edited_by", "VARCHAR(100)"),
+            ("approved_by", "VARCHAR(100)"),
+            ("assigned_action", "VARCHAR(240)"),
+            ("follow_up_completed", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ],
+    }
+    with engine.begin() as conn:
+        for tbl, cols_to_add in _migrations.items():
+            if _insp.has_table(tbl):
+                existing_cols = {c["name"] for c in _insp.get_columns(tbl)}
+                for col_name, col_def in cols_to_add:
+                    if col_name not in existing_cols:
+                        conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}"))
+except Exception as _mig_err:
+    logger.warning("Column migration check skipped: %s", _mig_err)
+
 # Lightweight SQLite upgrade for installations created before absence reasons existed.
 try:
     with engine.begin() as conn:
