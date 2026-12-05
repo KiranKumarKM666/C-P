@@ -1,15 +1,57 @@
+
 <!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FacultyFlow — Academic Intelligence Platform</title>
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Botpress Webchat Styles -->
+    <link
+      rel="stylesheet"
+      href="https://vdk-viber-runtime-prod.bot.botpress.host/edge/webchat.css"
+    />
   </head>
+
   <body class="bg-bg">
     <div id="root"></div>
+
+    <!-- React Application -->
     <script type="module" src="/src/main.jsx"></script>
+
+    <!-- Botpress Webchat Script -->
+    <script src="https://vdk-viber-runtime-prod.bot.botpress.host/edge/webchat.js"></script>
+
+    <!-- FacultyFlow Assistant -->
+    <script>
+      fetch(
+        "https://vdk-viber-runtime-prod.bot.botpress.host/edge/bots/83885fad-ad32-463a-bf18-282cb66011e6/config"
+      )
+        .then((res) => {
+          if (!res.ok) {
+            throw new Error("Unable to load Botpress configuration");
+          }
+          return res.json();
+        })
+        .then(({ webchat }) => {
+          VdkEdgeWebchat.mount({
+            ...webchat,
+            mode: "bubble",
+            baseUrl: "https://vdk-viber-runtime-prod.bot.botpress.host",
+            botId: "83885fad-ad32-463a-bf18-282cb66011e6"
+          });
+        })
+        .catch((error) => {
+          console.error("FacultyFlow Assistant failed to load:", error);
+        });
+    </script>
   </body>
 </html>
