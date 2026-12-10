@@ -331,7 +331,7 @@ async def preview_attendance_import(
         raise HTTPException(400, "Course roster is empty")
 
     try:
-        parsed = import_pipeline.parse_attendance_source(raw, fname, roster)
+        parsed = import_pipeline.parse_attendance_source(raw, fname, roster, override_text=raw_text)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

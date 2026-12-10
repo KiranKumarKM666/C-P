@@ -1,8 +1,11 @@
 .env
+.env.*
+!.env.example
 *.db
 *.sqlite
 *.sqlite3
 private_uploads/
+**/private_uploads/
 __pycache__/
 *.py[cod]
 *$py.class
@@ -15,6 +18,15 @@ htmlcov/
 node_modules/
 .DS_Store
 *.pdf
+*.log
 frontend-react/node_modules/
 frontend-react/dist/
+all-skills/
+.codex/
+.cursor/
+.github/
+.opencode/
+.qwen/
+antigravity_prompt.md
+facultyflow/frontend-3d/
 

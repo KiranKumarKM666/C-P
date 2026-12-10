@@ -1,14 +1,12 @@
-"""Content-checked multi-format attendance import parser with strict roster matching."""
-import csv
+"""Content-checked multi-format attendance & marks import parser with strict roster matching."""
 import hashlib
 import io
-import json
 import re
 from typing import Iterable
 
 from . import ocr_parser
 
-PIPELINE_VERSION = "import-pipeline-v2.0"
+PIPELINE_VERSION = "import-pipeline-v2.1"
 MAX_FILE_BYTES = 10 * 1024 * 1024
 
 STATUS_ALIASES = {
@@ -19,21 +17,34 @@ STATUS_ALIASES = {
     "excused": "Excused", "e": "Excused",
 }
 
+MARK_STATUS_ALIASES = {
+    "a": ("Absent", None),
+    "ab": ("Absent", None),
+    "absent": ("Absent", None),
+    "ns": ("Not Submitted", None),
+    "not submitted": ("Not Submitted", None),
+    "ex": ("Exempt", None),
+    "exempt": ("Exempt", None),
+    "": ("Not Submitted", None),
+}
+
 TOKEN_RE = re.compile(r"\b(\d[A-Z0-9]{2,}|\d{2,4})\b", re.IGNORECASE)
 
 
-def detect_content_type(raw: bytes) -> str:
+def detect_content_type(raw: bytes, filename: str = "") -> str:
     if raw.startswith(b"\x89PNG\r\n\x1a\n") or raw.startswith(b"\xff\xd8\xff") or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
         return "image"
     if raw.startswith(b"PK\x03\x04"):
         return "xlsx"
-    # Check UTF-8 text / CSV
     try:
         txt = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ValueError("Unsupported binary file format")
-    first_line = (txt.splitlines()[0] if txt.splitlines() else "").lower()
-    if "," in first_line and ("usn" in first_line or "status" in first_line or "roll" in first_line):
+    lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+    first_line = lines[0].lower() if lines else ""
+    if "," in first_line and any(k in first_line for k in ("usn", "status", "roll", "marks", "score", "assessment")):
+        return "csv"
+    if (filename or "").lower().endswith(".csv") and "," in first_line and not first_line.startswith(("absent", "present", "late", "on duty", "excused")):
         return "csv"
     return "txt"
 
@@ -51,12 +62,12 @@ def _match_token(tok: str, roster: list) -> tuple[str, list]:
     return "unmatched", []
 
 
-def parse_attendance_source(raw: bytes, filename: str, roster: Iterable) -> dict:
+def parse_attendance_source(raw: bytes, filename: str, roster: Iterable, override_text: str | None = None) -> dict:
     if len(raw) > MAX_FILE_BYTES:
         raise ValueError("File exceeds 10 MB limit")
     roster_list = list(roster)
     file_hash = hashlib.sha256(raw).hexdigest()
-    ctype = detect_content_type(raw)
+    ctype = detect_content_type(raw, filename)
 
     rows_out = []
     seen = set()
@@ -66,15 +77,21 @@ def parse_attendance_source(raw: bytes, filename: str, roster: Iterable) -> dict
     unmatched = []
     ambiguous = []
     duplicates = []
+    ocr_provider = None
+    extracted_text = ""
+    requires_transcription = False
 
     if ctype == "image":
         txt, ocr_mode = ocr_parser.extract_text_from_image(raw, filename or "upload.png")
+        ocr_provider = ocr_mode
         source_type = f"ocr:{ocr_mode}"
-        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+        extracted_text = override_text.strip() if (override_text and override_text.strip()) else txt
+        requires_transcription = bool(not extracted_text.strip())
+        lines = [ln.strip() for ln in extracted_text.splitlines() if ln.strip()]
     elif ctype in ("csv", "xlsx"):
         import pandas as pd
         source_type = ctype
-        df = pd.read_csv(io.BytesIO(raw), dtype=str) if ctype == "csv" else pd.read_excel(io.BytesIO(raw), dtype=str)
+        df = pd.read_csv(io.BytesIO(raw), dtype=str, keep_default_na=False) if ctype == "csv" else pd.read_excel(io.BytesIO(raw), dtype=str, keep_default_na=False)
         df.columns = [str(c).strip().lower() for c in df.columns]
         if "roll_no" in df.columns and "usn" not in df.columns:
             df = df.rename(columns={"roll_no": "usn"})
@@ -112,6 +129,7 @@ def parse_attendance_source(raw: bytes, filename: str, roster: Iterable) -> dict
         unmarked = max(0, len(roster_list) - len(rows_out))
         return {
             "source_type": source_type, "file_hash": file_hash, "parser_version": PIPELINE_VERSION,
+            "ocr_provider": None, "extracted_text": "", "requires_transcription": False,
             "detected_mode": "full-roster", "rows": rows_out, "ambiguous": ambiguous,
             "unmatched": unmatched, "duplicates": duplicates, "conflicts": conflicts,
             "summary": {
@@ -122,7 +140,8 @@ def parse_attendance_source(raw: bytes, filename: str, roster: Iterable) -> dict
         }
     else:
         source_type = "txt"
-        lines = [ln.strip() for ln in raw.decode("utf-8-sig").splitlines() if ln.strip()]
+        extracted_text = raw.decode("utf-8-sig")
+        lines = [ln.strip() for ln in extracted_text.splitlines() if ln.strip()]
 
     # TXT / OCR line parsing supporting ABSENT: ..., PRESENT: ..., and per-line tokens
     current_status = None
@@ -219,11 +238,157 @@ def parse_attendance_source(raw: bytes, filename: str, roster: Iterable) -> dict
     unmarked = max(0, len(roster_list) - len(rows_out))
     return {
         "source_type": source_type, "file_hash": file_hash, "parser_version": PIPELINE_VERSION,
+        "ocr_provider": ocr_provider, "extracted_text": extracted_text, "requires_transcription": requires_transcription,
         "detected_mode": detected_mode, "rows": rows_out, "ambiguous": ambiguous,
         "unmatched": unmatched, "duplicates": duplicates, "conflicts": conflicts,
         "summary": {
             "matched": len(rows_out), "unmatched": len(unmatched), "ambiguous": len(ambiguous),
             "duplicate": len(duplicates), "conflict": len(conflicts), "unmarked": unmarked,
         },
+        "can_commit": can_commit,
+    }
+
+
+def _evaluate_mark_value(val_raw: str, max_marks: float) -> tuple[bool, str, float | None, str | None]:
+    """Validate and classify a raw mark entry without converting blank cells to zero."""
+    cleaned = (val_raw or "").strip()
+    low = cleaned.lower()
+    if low in MARK_STATUS_ALIASES:
+        st, sc = MARK_STATUS_ALIASES[low]
+        return True, st, sc, None
+    try:
+        num = float(cleaned)
+    except ValueError:
+        return False, "Error", None, f"Non-numeric mark '{cleaned}'"
+    if num < 0 or num > max_marks:
+        return False, "Error", None, f"Score {num} out of valid range [0, {max_marks}]"
+    return True, ("Zero" if num == 0 else "Scored"), num, None
+
+
+def _parse_marks_lines(raw_text: str, max_marks: float, roster_list: list) -> tuple[list, list, list, list, list]:
+    rows, errors, duplicates, unmatched, ambiguous = [], [], [], [], []
+    seen = set()
+    for ln_no, raw_ln in enumerate((raw_text or "").splitlines(), 1):
+        line = raw_ln.strip()
+        if not line:
+            continue
+        m = re.match(r"^([A-Z0-9]{2,20})(?:[\s,\-:]+(.*))?$", line, re.IGNORECASE)
+        if not m:
+            errors.append({"line": ln_no, "raw": line, "error": "Unparseable line"})
+            continue
+        tok = m.group(1).strip().upper()
+        val_raw = (m.group(2) or "").strip()
+        if tok in seen:
+            duplicates.append({"line": ln_no, "token": tok, "error": f"Duplicate USN token {tok}"})
+            continue
+        seen.add(tok)
+
+        ok, st, score, err = _evaluate_mark_value(val_raw, max_marks)
+        if not ok:
+            errors.append({"line": ln_no, "token": tok, "error": err})
+            continue
+
+        kind, matches = _match_token(tok, roster_list)
+        if kind == "matched":
+            s = matches[0]
+            rows.append({
+                "line": ln_no, "token": tok, "student_id": s.student_id, "usn": s.usn,
+                "name": s.name, "status": st, "score": score,
+            })
+        elif kind == "ambiguous":
+            ambiguous.append({
+                "line": ln_no, "source_token": tok, "proposed_status": st, "score": score,
+                "candidates": [{"student_id": c.student_id, "usn": c.usn, "name": c.name} for c in matches],
+            })
+        else:
+            unmatched.append({"line": ln_no, "token": tok, "reason": kind})
+    return rows, errors, duplicates, unmatched, ambiguous
+
+
+def parse_marks_source(raw: bytes, filename: str, max_marks: float, roster: Iterable, override_text: str | None = None) -> dict:
+    """Parse CSV, Excel, TXT, or Photo OCR marks sources against an offering roster."""
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError("File exceeds 10 MB limit")
+    roster_list = list(roster)
+    file_hash = hashlib.sha256(raw).hexdigest()
+    ctype = detect_content_type(raw, filename)
+
+    ocr_provider = None
+    extracted_text = ""
+    requires_transcription = False
+    rows, errors, duplicates, unmatched, ambiguous = [], [], [], [], []
+
+    if ctype == "image":
+        txt, ocr_mode = ocr_parser.extract_text_from_image(raw, filename or "marks.png")
+        ocr_provider = ocr_mode
+        source_type = f"ocr:{ocr_mode}"
+        extracted_text = override_text.strip() if (override_text and override_text.strip()) else txt
+        requires_transcription = bool(not extracted_text.strip())
+        if extracted_text.strip():
+            rows, errors, duplicates, unmatched, ambiguous = _parse_marks_lines(extracted_text, max_marks, roster_list)
+    elif ctype in ("csv", "xlsx"):
+        import pandas as pd
+        source_type = ctype
+        df = pd.read_csv(io.BytesIO(raw), dtype=str, keep_default_na=False) if ctype == "csv" else pd.read_excel(io.BytesIO(raw), dtype=str, keep_default_na=False)
+        df.columns = [str(c).strip().lower() for c in df.columns]
+        for alias in ("roll_no", "roll", "student_usn"):
+            if alias in df.columns and "usn" not in df.columns:
+                df = df.rename(columns={alias: "usn"})
+        for alias in ("marks_obtained", "score"):
+            if alias in df.columns and "marks" not in df.columns:
+                df = df.rename(columns={alias: "marks"})
+        if "usn" not in df.columns or "marks" not in df.columns:
+            raise ValueError("Spreadsheet must contain 'usn' (or roll_no) and 'marks' (or score) columns")
+
+        seen = set()
+        for idx, row in df.dropna(how="all").iterrows():
+            ln_no = idx + 2
+            tok = str(row.get("usn", "")).strip().upper()
+            if not tok:
+                continue
+            if tok in seen:
+                duplicates.append({"line": ln_no, "token": tok, "error": f"Duplicate USN token {tok}"})
+                continue
+            seen.add(tok)
+
+            val_raw = str(row.get("marks", "")).strip()
+            if not val_raw and "status" in df.columns:
+                val_raw = str(row.get("status", "")).strip()
+            ok, st, score, err = _evaluate_mark_value(val_raw, max_marks)
+            if not ok:
+                errors.append({"line": ln_no, "token": tok, "error": err})
+                continue
+
+            kind, matches = _match_token(tok, roster_list)
+            if kind == "matched":
+                s = matches[0]
+                rows.append({
+                    "line": ln_no, "token": tok, "student_id": s.student_id, "usn": s.usn,
+                    "name": s.name, "status": st, "score": score,
+                })
+            elif kind == "ambiguous":
+                ambiguous.append({
+                    "line": ln_no, "source_token": tok, "proposed_status": st, "score": score,
+                    "candidates": [{"student_id": c.student_id, "usn": c.usn, "name": c.name} for c in matches],
+                })
+            else:
+                unmatched.append({"line": ln_no, "token": tok, "reason": kind})
+    else:
+        source_type = "txt"
+        extracted_text = raw.decode("utf-8-sig")
+        rows, errors, duplicates, unmatched, ambiguous = _parse_marks_lines(extracted_text, max_marks, roster_list)
+
+    can_commit = len(errors) == 0 and len(duplicates) == 0 and len(ambiguous) == 0 and len(rows) > 0
+    return {
+        "source_type": source_type,
+        "ocr_provider": ocr_provider,
+        "extracted_text": extracted_text,
+        "requires_transcription": requires_transcription,
+        "file_hash": file_hash,
+        "rows": rows,
+        "ambiguous": ambiguous,
+        "errors": errors,
+        "duplicates": duplicates,
+        "unmatched": unmatched,
         "can_commit": can_commit,
     }

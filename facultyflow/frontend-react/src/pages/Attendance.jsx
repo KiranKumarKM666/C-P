@@ -1,46 +1,68 @@
 import { useEffect, useState } from "react";
-import { api, downloadBlob } from "../api";
+import { useNavigate } from "react-router-dom";
+import { api, downloadBlob, downloadErrorsCsv } from "../api";
 import { Toast } from "../components/Toast";
 import { useCourse } from "../context/CourseContext";
 
 const STATUSES = ["Present", "Absent", "Late", "On Duty", "Excused"];
 
 export default function Attendance() {
-  const { selectedCourseId, selectedOffering } = useCourse();
-  const [mode, setMode] = useState("import"); // rollcall | import
+  const navigate = useNavigate();
+  const { selectedCourseId, selectedOffering, selectedCourse, refreshCourses } = useCourse();
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [period, setPeriod] = useState(2);
   const [isLab, setIsLab] = useState(false);
 
   const [students, setStudents] = useState([]);
+  const [summaryRows, setSummaryRows] = useState([]);
   const [rollDraft, setRollDraft] = useState({});
   const [records, setRecords] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [explanations, setExplanations] = useState([]);
 
-  // Unified Capture -> Verify -> Commit Studio
-  const [rawText, setRawText] = useState("ABSENT: 001, 004");
+  // Unified File & Text Smart Import (CSV / Excel / .txt / Photo / Paste)
   const [file, setFile] = useState(null);
+  const [photoUrl, setPhotoUrl] = useState(null);
+  const [rawText, setRawText] = useState("");
+  const [showPaste, setShowPaste] = useState(false);
   const [session, setSession] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [sheetPreview, setSheetPreview] = useState(null);
   const [resolutions, setResolutions] = useState({});
   const [completeListConfirmed, setCompleteListConfirmed] = useState(false);
 
-  // Live edit
+  // Live Edit
   const [editId, setEditId] = useState(null);
   const [editStatus, setEditStatus] = useState("Present");
   const [editReason, setEditReason] = useState("");
   const [toast, setToast] = useState({ msg: "", type: "success" });
 
+  // Quick Enroll Modal right inside Attendance
+  const [addOpen, setAddOpen] = useState(false);
+  const [newUsn, setNewUsn] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+
+  useEffect(() => {
+    if (file && file.type?.startsWith("image/")) {
+      const url = URL.createObjectURL(file);
+      setPhotoUrl(url);
+      return () => URL.revokeObjectURL(url);
+    }
+    setPhotoUrl(null);
+  }, [file]);
+
   const loadAll = async () => {
     if (!selectedCourseId) return;
-    const [stus, recs, logs, exps] = await Promise.all([
+    const [stus, sumRows, recs, logs, exps] = await Promise.all([
       api(`/courses/${selectedCourseId}/students`).catch(() => []),
+      api(`/courses/${selectedCourseId}/summary`).catch(() => []),
       api(`/attendance/records?course_id=${selectedCourseId}&date=${date}`).catch(() => []),
       api(`/attendance/audit-logs?course_id=${selectedCourseId}`).catch(() => []),
       api(`/absence-explanations?course_id=${selectedCourseId}`).catch(() => []),
     ]);
     setStudents(stus || []);
+    setSummaryRows(sumRows || []);
     setRecords(recs || []);
     setAuditLogs(logs || []);
     setExplanations(exps || []);
@@ -67,8 +89,11 @@ export default function Attendance() {
         status: rollDraft[s.student_id]?.status || "Present",
         reason: rollDraft[s.student_id]?.reason || "",
       }));
-      const res = await api("/attendance", { method: "POST", body: { course_id: selectedCourseId, date, records: payload } });
-      setToast({ msg: `Saved ${res.saved} roll-call records for ${res.date}.`, type: "success" });
+      const res = await api("/attendance", {
+        method: "POST",
+        body: { course_id: selectedCourseId, date, records: payload },
+      });
+      setToast({ msg: `Saved ${res.saved} attendance record(s) for ${res.date}.`, type: "success" });
       loadAll();
     } catch (e) {
       setToast({ msg: e.message, type: "error" });
@@ -85,50 +110,79 @@ export default function Attendance() {
     }
   };
 
-  const handlePreviewImport = async (e) => {
-    e.preventDefault();
-    if (!selectedOffering) return setToast({ msg: "Select an active course offering first.", type: "error" });
-    try {
-      const s =
-        session ||
-        (await api("/sessions", {
-          method: "POST",
-          body: {
-            offering_id: selectedOffering.offering_id,
-            date,
-            period_start: Number(period),
-            period_end: isLab ? Math.min(8, Number(period) + 1) : Number(period),
-            is_lab: isLab,
-          },
-        }));
-      setSession(s);
+  const ensureSession = async () => {
+    if (!selectedOffering) throw new Error("Select an active course offering first.");
+    const s =
+      session ||
+      (await api("/sessions", {
+        method: "POST",
+        body: {
+          offering_id: selectedOffering.offering_id,
+          date,
+          period_start: Number(period),
+          period_end: isLab ? Math.min(8, Number(period) + 1) : Number(period),
+          is_lab: isLab,
+        },
+      }));
+    setSession(s);
+    return s;
+  };
 
+  const handlePreviewSessionUpload = async (e) => {
+    e?.preventDefault?.();
+    if (!file && !rawText.trim()) {
+      return setToast({ msg: "Drop a CSV, Excel, .txt, or Photo file — or paste roll numbers.", type: "error" });
+    }
+    try {
+      const s = await ensureSession();
       const fd = new FormData();
       if (file) fd.append("file", file);
-      else fd.append("raw_text", rawText);
+      if (rawText.trim()) fd.append("raw_text", rawText);
       const res = await api(`/sessions/${s.session_id}/attendance-imports/preview`, { method: "POST", body: fd });
       setPreview(res);
+      setSheetPreview(null);
+      if (res.extracted_text && !rawText.trim()) setRawText(res.extracted_text);
       setResolutions({});
       setCompleteListConfirmed(false);
-    } catch (e2) {
-      setToast({ msg: e2.message, type: "error" });
+    } catch (err) {
+      setToast({ msg: err.message, type: "error" });
     }
   };
 
-  const handleCommitImport = async () => {
+  const handlePreviewMultiDateSheet = async () => {
+    if (!file) return setToast({ msg: "Select a CSV or Excel sheet with a date column first.", type: "error" });
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api(`/attendance/preview?course_id=${selectedCourseId}`, { method: "POST", body: fd });
+      setSheetPreview(res);
+      setPreview(null);
+    } catch (err) {
+      setToast({ msg: err.message, type: "error" });
+    }
+  };
+
+  const handleCommitSession = async () => {
     if (!preview) return;
     try {
       const res = await api(`/attendance-imports/${preview.preview_id}/commit`, {
         method: "POST",
-        body: { complete_list_confirmed: completeListConfirmed, resolutions, idempotency_key: `ui-${preview.preview_id}-${Date.now()}` },
+        body: {
+          complete_list_confirmed: completeListConfirmed,
+          resolutions,
+          idempotency_key: `ui-${preview.preview_id}-${Date.now()}`,
+        },
       });
       setToast({
         msg: `Committed ${res.committed_count} row(s): ${res.present_total} Present, ${res.absent_total} Absent, ${res.unmarked_count} Unmarked.`,
         type: "success",
       });
+      setPreview(null);
+      setFile(null);
+      setRawText("");
       loadAll();
-    } catch (e2) {
-      setToast({ msg: e2.message, type: "error" });
+    } catch (err) {
+      setToast({ msg: err.message, type: "error" });
     }
   };
 
@@ -139,8 +193,8 @@ export default function Attendance() {
       setEditReason("");
       setToast({ msg: "Attendance updated with audit reason.", type: "success" });
       loadAll();
-    } catch (e2) {
-      setToast({ msg: e2.message, type: "error" });
+    } catch (err) {
+      setToast({ msg: err.message, type: "error" });
     }
   };
 
@@ -149,153 +203,112 @@ export default function Attendance() {
       await api(`/absence-explanations/${id}/review`, { method: "POST", body: { status, note: status } });
       setToast({ msg: `Marked proof #${id} as ${status}.`, type: "success" });
       loadAll();
-    } catch (e2) {
-      setToast({ msg: e2.message, type: "error" });
+    } catch (err) {
+      setToast({ msg: err.message, type: "error" });
     }
   };
 
+  const handleLoadDemoStudents = async () => {
+    try {
+      const res = await api(`/courses/${selectedCourseId}/students/demo`, { method: "POST" });
+      setToast({
+        msg: res.added ? `Added ${res.added} demo students (portal password: student123).` : "Demo students are already enrolled in this course.",
+        type: "success",
+      });
+      await refreshCourses();
+      loadAll();
+    } catch (err) {
+      setToast({ msg: err.message, type: "error" });
+    }
+  };
+
+  const handleQuickEnroll = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api(`/courses/${selectedCourseId}/students`, {
+        method: "POST",
+        body: { usn: newUsn, name: newName, email: newEmail || undefined },
+      });
+      setToast({ msg: `Enrolled ${res.usn}. Portal login: ${res.login_email} (pw: student123)`, type: "success" });
+      setNewUsn("");
+      setNewName("");
+      setNewEmail("");
+      setAddOpen(false);
+      await refreshCourses();
+      loadAll();
+    } catch (err) {
+      setToast({ msg: err.message, type: "error" });
+    }
+  };
+
+  const presentCount = students.filter((s) => ["Present", "Late", "On Duty"].includes(rollDraft[s.student_id]?.status || "Present")).length;
+  const sessionPct = students.length ? Math.round((presentCount / students.length) * 100) : 0;
   const unresolvedCount = (preview?.ambiguous || []).filter((a) => !resolutions[a.source_token]).length;
   const blocked =
-    !preview || preview.detected_mode === "conflict" || (preview.conflicts?.length || 0) > 0 || (preview.duplicates?.length || 0) > 0 || unresolvedCount > 0;
+    !preview ||
+    preview.detected_mode === "conflict" ||
+    (preview.conflicts?.length || 0) > 0 ||
+    (preview.duplicates?.length || 0) > 0 ||
+    unresolvedCount > 0 ||
+    ((preview.rows?.length || 0) === 0 && (preview.ambiguous?.length || 0) === 0);
 
   return (
     <div className="space-y-6 animate-reveal">
       <Toast message={toast.msg} type={toast.type} onClear={() => setToast({ msg: "", type: "success" })} />
 
+      {/* Header matching clean reference + Session Attendance pill */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-normal">Attendance Capture & Audit</h1>
-          <p className="text-xs text-[var(--muted)] mt-0.5">Verify rosters before commit; resolve ambiguity; lock records cleanly.</p>
+          <h1 className="font-serif-display text-2xl sm:text-3xl font-normal">Attendance Recording</h1>
+          <p className="text-xs text-[var(--muted)] mt-0.5">
+            {selectedCourse ? `${selectedCourse.course_code} — ${selectedCourse.course_name}` : "Course"} • Manual entry or CSV, Excel, .txt &amp; Photo upload
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="field-input !w-auto !min-h-[36px] !py-1 text-xs" />
-          <select value={period} onChange={(e) => setPeriod(Number(e.target.value))} className="field-select !w-auto !min-h-[36px] !py-1 text-xs">
+          <div className="px-3.5 py-1.5 rounded-full bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium">
+            Session Attendance:{" "}
+            <span className="font-mono font-bold text-[var(--ink)]">
+              {presentCount} / {students.length} ({sessionPct}%)
+            </span>
+          </div>
+          <select value={period} onChange={(e) => { setPeriod(Number(e.target.value)); setSession(null); }} className="field-select !w-auto !min-h-[34px] !py-1 text-xs">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => <option key={p} value={p}>Period {p}</option>)}
           </select>
-          <button type="button" onClick={handleLockDate} className="btn-outline !min-h-[36px] !py-1 !px-3.5 !text-xs">
+          <label className="flex items-center gap-1.5 text-xs text-[var(--muted)] px-2">
+            <input type="checkbox" checked={isLab} onChange={(e) => { setIsLab(e.target.checked); setSession(null); }} /> Lab
+          </label>
+          <button type="button" onClick={handleLockDate} className="btn-outline !min-h-[34px] !py-1 !px-3.5 !text-xs">
             Lock Date
           </button>
         </div>
       </div>
 
-      {/* Figma Pill Switcher */}
-      <div className="inline-flex gap-1.5 p-1 rounded-full bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium">
-        <button type="button" onClick={() => setMode("import")} className={`px-4 py-1.5 rounded-full transition-colors ${mode === "import" ? "bg-[var(--ink)] text-white font-semibold" : "text-[var(--muted)]"}`}>
-          Smart Import (Text / CSV / XLSX / Photo)
-        </button>
-        <button type="button" onClick={() => setMode("rollcall")} className={`px-4 py-1.5 rounded-full transition-colors ${mode === "rollcall" ? "bg-[var(--ink)] text-white font-semibold" : "text-[var(--muted)]"}`}>
-          Manual 5-Status Roll Call
-        </button>
-      </div>
-
-      {mode === "import" ? (
-        <div className="grid lg:grid-cols-2 gap-5">
-          {/* Claude Code Dark Monospace Terminal Input */}
-          <form onSubmit={handlePreviewImport} className="editorial-card p-5 space-y-4">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-serif-display text-lg font-medium">Source Input (Period {period})</span>
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-1.5 text-[var(--muted)]">
-                  <input type="checkbox" checked={isLab} onChange={(e) => setIsLab(e.target.checked)} /> Lab Block
-                </label>
-                <button type="button" onClick={() => downloadBlob("/attendance/template", "attendance_template.csv")} className="text-[var(--coral)] font-semibold hover:underline">
-                  Template CSV
-                </button>
-              </div>
+      {/* Primary Simple 2-Column Layout (Reference Photo 2 & 3) */}
+      <div className="grid lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT COLUMN: Direct Manual Attendance Table */}
+        <div className="lg:col-span-7 editorial-card overflow-hidden">
+          <div className="p-4 border-b border-[var(--border)] flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">Attendance Date</label>
+              <input type="date" value={date} onChange={(e) => { setDate(e.target.value); setSession(null); }} className="field-input !w-auto !min-h-[36px] !py-1 text-xs font-mono" />
             </div>
 
-            <div className="claude-terminal p-3.5 space-y-2">
-              <div className="text-[11px] text-[#a09d96] flex justify-between">
-                <span>Paste roll numbers or attendance notes</span>
-                <button type="button" onClick={() => { setFile(null); setRawText("ABSENT: 001, 004"); }} className="text-[var(--coral)] hover:underline">
-                  Load sample
-                </button>
-              </div>
-              <textarea
-                rows={6}
-                value={rawText}
-                onChange={(e) => { setFile(null); setRawText(e.target.value); }}
-                className="w-full bg-transparent text-[#faf9f5] outline-none text-xs leading-relaxed resize-none"
-                placeholder={"ABSENT: 021, 034\nPRESENT: 001 002\n005 P / 006 A"}
-              />
-            </div>
-
-            <div className="editorial-soft p-3 flex items-center justify-between gap-2 text-xs">
-              <span className="text-[var(--muted)]">Or attach CSV / XLSX / UTF-8 TXT / Roll-call Photo:</span>
-              <input type="file" accept=".csv,.xlsx,.txt,.png,.jpg,.jpeg" onChange={(e) => setFile(e.target.files?.[0] || null)} className="text-xs max-w-[200px]" />
-            </div>
-
-            <button type="submit" className="btn-coral w-full">Parse & Verify Against Roster</button>
-          </form>
-
-          {/* Right Pane: Ambiguity & Completeness Check */}
-          <div className="editorial-card p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-serif-display text-lg font-medium">Verification & Reconciliation</h2>
-              {preview && <span className="pill pill-lilac font-mono">{preview.detected_mode}</span>}
-            </div>
-
-            {!preview ? (
-              <div className="editorial-soft p-8 text-center text-xs text-[var(--muted)]">
-                Run Parse & Verify on the left to inspect matched students, resolve ambiguous suffixes, and review totals before writing to the database.
-              </div>
-            ) : (
-              <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
-                  {["matched", "ambiguous", "duplicate", "conflict", "unmatched", "unmarked"].map((k) => (
-                    <div key={k} className="editorial-soft p-2">
-                      <div className="font-bold text-sm tabular-nums">{preview.summary?.[k] ?? 0}</div>
-                      <div className="text-[10px] text-[var(--muted)]">{k}</div>
-                    </div>
-                  ))}
-                </div>
-
-                {(preview.conflicts?.length > 0 || preview.duplicates?.length > 0) && (
-                  <div className="p-3 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] space-y-1">
-                    <div className="font-bold">Commit Blocked — Resolve Errors:</div>
-                    {[...(preview.conflicts || []), ...(preview.duplicates || [])].map((e, i) => (
-                      <div key={i}>• {e.token}: {e.error}</div>
-                    ))}
-                  </div>
-                )}
-
-                {preview.ambiguous?.map((a) => (
-                  <div key={a.source_token} className="p-3 rounded-xl bg-[var(--cream-warn-bg)] text-[var(--cream-warn-ink)] flex flex-wrap items-center justify-between gap-2">
-                    <span>Ambiguous token <code>{a.source_token}</code> ({a.proposed_status})</span>
-                    <select
-                      value={resolutions[a.source_token] || ""}
-                      onChange={(e) => setResolutions({ ...resolutions, [a.source_token]: Number(e.target.value) })}
-                      className="field-select !w-auto !min-h-[32px] !py-1 !text-xs"
-                    >
-                      <option value="">Choose exact student...</option>
-                      {a.candidates.map((c) => <option key={c.student_id} value={c.student_id}>{c.usn} — {c.name}</option>)}
-                    </select>
-                  </div>
-                ))}
-
-                {(preview.detected_mode === "absent-list" || preview.detected_mode === "present-list") && (
-                  <label className="editorial-soft p-3 flex items-start gap-2.5 cursor-pointer">
-                    <input type="checkbox" checked={completeListConfirmed} onChange={(e) => setCompleteListConfirmed(e.target.checked)} className="mt-0.5" />
-                    <span>
-                      <strong>Complete list declaration:</strong> Unlisted enrolled students will be marked{" "}
-                      <strong>{preview.detected_mode === "absent-list" ? "Present" : "Absent"}</strong> (otherwise kept Unmarked).
-                    </span>
-                  </label>
-                )}
-
-                <button type="button" disabled={blocked} onClick={handleCommitImport} className="btn-ink w-full">
-                  Commit Session Attendance
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="editorial-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-serif-display text-lg font-medium">Quick Roll Call ({date})</h2>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setAddOpen((v) => !v)}
+                className="btn-outline !min-h-[36px] !py-1 !px-3 !text-xs"
+              >
+                + Add Student
+              </button>
+              <button
+                type="button"
+                onClick={handleLoadDemoStudents}
+                className="btn-outline !min-h-[36px] !py-1 !px-3 !text-xs"
+              >
+                + Demo List (15)
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -303,9 +316,9 @@ export default function Attendance() {
                   students.forEach((s) => (next[s.student_id] = { status: "Present", reason: rollDraft[s.student_id]?.reason || "" }));
                   setRollDraft(next);
                 }}
-                className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
+                className="btn-outline !min-h-[36px] !py-1 !px-3 !text-xs"
               >
-                All Present
+                Mark All Present
               </button>
               <button
                 type="button"
@@ -314,50 +327,322 @@ export default function Attendance() {
                   students.forEach((s) => (next[s.student_id] = { status: "Absent", reason: rollDraft[s.student_id]?.reason || "" }));
                   setRollDraft(next);
                 }}
-                className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
+                className="btn-outline !min-h-[36px] !py-1 !px-3 !text-xs"
               >
-                All Absent
+                Mark All Absent
               </button>
-              <button type="button" onClick={handleSaveRollCall} className="btn-coral !min-h-[34px] !py-1 !px-4 !text-xs">
-                Save Roll Call
+              <button type="button" onClick={handleSaveRollCall} className="btn-coral !min-h-[36px] !py-1 !px-4 !text-xs">
+                Save Attendance
               </button>
             </div>
           </div>
 
-          <div className="overflow-x-auto border border-[var(--border)] rounded-xl">
+          {addOpen && (
+            <form onSubmit={handleQuickEnroll} className="p-4 border-b border-[var(--border)] bg-[var(--coral-soft)]/50 space-y-2.5 text-xs">
+              <div className="flex justify-between items-center">
+                <span className="font-semibold">Quick Enroll Student into {selectedCourse?.course_code || "Course"} (also creates Student Portal login)</span>
+                <button type="button" onClick={() => navigate("/students")} className="text-[var(--coral)] font-semibold hover:underline">Open Full Roster →</button>
+              </div>
+              <div className="grid sm:grid-cols-4 gap-2">
+                <input required value={newUsn} onChange={(e) => setNewUsn(e.target.value)} placeholder="USN (e.g. 3BR25AI066)" className="field-input font-mono !min-h-[34px] !py-1" />
+                <input required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Student full name" className="field-input !min-h-[34px] !py-1" />
+                <input type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="Email (optional)" className="field-input !min-h-[34px] !py-1" />
+                <div className="flex gap-1.5">
+                  <button type="submit" className="btn-coral flex-1 !min-h-[34px] !py-1 !text-xs">Enroll</button>
+                  <button type="button" onClick={() => setAddOpen(false)} className="btn-outline !min-h-[34px] !py-1 !px-2.5 !text-xs">Close</button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
             <table className="data-table text-xs">
-              <thead><tr><th>USN</th><th>Student</th><th>Status</th><th>Day Note</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>USN</th>
+                  <th>Student Name</th>
+                  <th>Status</th>
+                  <th>Absence Reason</th>
+                </tr>
+              </thead>
               <tbody>
-                {students.map((s) => (
-                  <tr key={s.student_id}>
-                    <td className="font-mono font-semibold">{s.usn}</td>
-                    <td>{s.name}</td>
-                    <td>
-                      <select
-                        value={rollDraft[s.student_id]?.status || "Present"}
-                        onChange={(e) => setRollDraft({ ...rollDraft, [s.student_id]: { ...rollDraft[s.student_id], status: e.target.value } })}
-                        className="field-select !w-32 !min-h-[32px] !py-1 !text-xs"
-                      >
-                        {STATUSES.map((st) => <option key={st}>{st}</option>)}
-                      </select>
-                    </td>
-                    <td>
-                      <input
-                        value={rollDraft[s.student_id]?.reason || ""}
-                        onChange={(e) => setRollDraft({ ...rollDraft, [s.student_id]: { ...rollDraft[s.student_id], reason: e.target.value } })}
-                        placeholder="Optional reason (e.g. NSS / Medical)"
-                        className="field-input !min-h-[32px] !py-1 !text-xs"
-                      />
+                {students.map((s) => {
+                  const st = rollDraft[s.student_id]?.status || "Present";
+                  const pillTone =
+                    st === "Absent"
+                      ? "!bg-[var(--pink-err-bg)] !text-[var(--pink-err-ink)] !border-red-200"
+                      : st === "Present"
+                        ? "!bg-[var(--mint-bg)] !text-[var(--mint-ink)] !border-emerald-200"
+                        : "!bg-[var(--cream-warn-bg)] !text-[var(--cream-warn-ink)] !border-amber-200";
+                  return (
+                    <tr key={s.student_id}>
+                      <td className="font-mono font-semibold whitespace-nowrap">{s.usn}</td>
+                      <td className="font-medium">{s.name}</td>
+                      <td>
+                        <select
+                          aria-label={`Status for ${s.usn}`}
+                          value={st}
+                          onChange={(e) => setRollDraft({ ...rollDraft, [s.student_id]: { ...rollDraft[s.student_id], status: e.target.value } })}
+                          className={`field-select !w-32 !min-h-[30px] !py-0.5 !text-[11px] font-semibold !rounded-full ${pillTone}`}
+                        >
+                          {STATUSES.map((opt) => <option key={opt}>{opt}</option>)}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          value={rollDraft[s.student_id]?.reason || ""}
+                          onChange={(e) => setRollDraft({ ...rollDraft, [s.student_id]: { ...rollDraft[s.student_id], reason: e.target.value } })}
+                          placeholder="—"
+                          className="field-input !min-h-[30px] !py-0.5 !text-xs"
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+                {students.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="text-center text-[var(--muted)] py-8 space-y-2.5">
+                      <div>No enrolled students in this course yet.</div>
+                      <div className="flex justify-center gap-2">
+                        <button type="button" onClick={() => setAddOpen(true)} className="btn-outline !min-h-[32px] !py-1 !px-3.5 !text-xs">+ Add Student</button>
+                        <button type="button" onClick={handleLoadDemoStudents} className="btn-coral !min-h-[32px] !py-1 !px-3.5 !text-xs">+ Load Demo List (15)</button>
+                      </div>
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
         </div>
+
+        {/* RIGHT COLUMN: Course Attendance Summary + Multi-Format Upload (CSV, Excel, .txt, Photo) */}
+        <div className="lg:col-span-5 space-y-5">
+          {/* Top-Right Summary Card */}
+          <div className="editorial-card overflow-hidden">
+            <div className="px-4 py-3 border-b border-[var(--border)] flex justify-between items-center">
+              <span className="font-serif-display text-base font-medium">Course Attendance Summary</span>
+              <span className="text-[11px] text-[var(--muted)]">{summaryRows.length} students</span>
+            </div>
+            <div className="p-3 max-h-[250px] overflow-y-auto space-y-2">
+              {summaryRows.map((s) => (
+                <div key={s.student_id} className="editorial-soft px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{s.name}</div>
+                    <div className="font-mono text-[10px] text-[var(--muted)]">
+                      {s.usn} • {s.attended}/{s.total_classes} {s.consecutive_absences > 0 ? `• ${s.consecutive_absences}d streak` : ""}
+                    </div>
+                  </div>
+                  <span className={`pill font-mono shrink-0 ${s.attendance_status === "Critical" ? "pill-red" : s.attendance_status === "Safe" ? "pill-green" : "pill-amber"}`}>
+                    {s.attendance_pct !== null ? `${s.attendance_pct}%` : "—"}
+                  </span>
+                </div>
+              ))}
+              {summaryRows.length === 0 && <div className="text-xs text-center text-[var(--muted)] py-6">No summary stats yet.</div>}
+            </div>
+          </div>
+
+          {/* Bottom-Right Upload Card (CSV, Excel, .txt, Photo + Paste) */}
+          <form onSubmit={handlePreviewSessionUpload} className="editorial-card p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif-display text-base font-medium">Bulk &amp; Smart Upload</h2>
+                <p className="text-[11px] text-[var(--muted)]">Upload CSV, Excel, .txt list, or Roll-Call Photo</p>
+              </div>
+              <button type="button" onClick={() => downloadBlob("/attendance/template", "attendance_template.csv")} className="text-[var(--coral)] font-semibold hover:underline shrink-0">
+                ↓ CSV Template
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 text-[10px]">
+              {["CSV", "Excel (.xlsx)", ".txt List", "Photo (PNG/JPG)"].map((fmt) => (
+                <span key={fmt} className="pill pill-neutral">{fmt}</span>
+              ))}
+            </div>
+
+            <label className="block border-2 border-dashed border-[var(--border-strong)] rounded-xl p-4 text-center cursor-pointer hover:bg-[var(--bg-soft)] transition-colors">
+              <input
+                type="file"
+                accept=".csv,.xlsx,.txt,.png,.jpg,.jpeg,.webp"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] || null;
+                  setFile(f);
+                  if (f && f.name.toLowerCase().endsWith(".txt")) {
+                    f.text().then((t) => setRawText(t)).catch(() => {});
+                  }
+                }}
+                className="sr-only"
+              />
+              <div className="font-semibold text-[var(--ink)]">{file ? file.name : "Choose CSV, Excel, .txt, or Photo"}</div>
+              <div className="text-[11px] text-[var(--muted)] mt-0.5">Columns: usn, date, status, reason — or lines like &quot;ABSENT: 001, 004&quot;</div>
+            </label>
+
+            {photoUrl && (
+              <div className="editorial-soft p-2.5 space-y-1.5">
+                <div className="text-[11px] font-semibold">Uploaded Photo Preview (Side-by-Side Verification)</div>
+                <img src={photoUrl} alt="Attendance sheet" className="w-full max-h-40 object-contain rounded-lg border border-[var(--border)] bg-white" />
+              </div>
+            )}
+
+            <div className="flex items-center justify-between text-[11px]">
+              <button type="button" onClick={() => setShowPaste((v) => !v)} className="text-[var(--coral)] font-semibold hover:underline">
+                {showPaste ? "Hide Notepad / OCR Text Box" : "+ Paste .txt / Verify Photo Transcription"}
+              </button>
+              <button type="button" onClick={() => { setFile(null); setRawText("ABSENT: 001, 004"); setShowPaste(true); }} className="text-[var(--muted)] hover:text-[var(--ink)]">
+                Sample TXT
+              </button>
+            </div>
+
+            {(showPaste || photoUrl || rawText) && (
+              <div className="claude-terminal p-3 space-y-1">
+                <div className="text-[10px] text-[#a09d96]">Paste or confirm roll-call text (e.g. ABSENT: 021, 034 or 005 OD)</div>
+                <textarea
+                  rows={3}
+                  value={rawText}
+                  onChange={(e) => setRawText(e.target.value)}
+                  className="w-full bg-transparent text-[#faf9f5] outline-none text-xs resize-none"
+                  placeholder={"ABSENT: 021, 034\n005 P / 006 OD"}
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button type="submit" className="btn-coral !min-h-[36px] !py-1.5 !text-xs">
+                Parse &amp; Verify Session
+              </button>
+              <button type="button" onClick={handlePreviewMultiDateSheet} className="btn-outline !min-h-[36px] !py-1.5 !text-xs">
+                Preview Multi-Date CSV
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      {/* Verification & Reconciliation Review Panel (for CSV / Excel / .txt / Photo) */}
+      {preview && (
+        <div className="editorial-card p-5 space-y-4 text-xs animate-reveal">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="font-serif-display text-lg font-medium">Review &amp; Verify Before Commit</h2>
+              <span className="pill pill-neutral font-mono">{preview.source_type}</span>
+              <span className="pill pill-lilac font-mono">{preview.detected_mode}</span>
+            </div>
+            <button type="button" onClick={() => setPreview(null)} className="text-[var(--muted)] hover:text-[var(--ink)]">Close</button>
+          </div>
+
+          {preview.requires_transcription && (
+            <div className="p-3 rounded-xl bg-[var(--cream-warn-bg)] text-[var(--cream-warn-ink)] space-y-1">
+              <div className="font-semibold">Photo validated via Pillow ({preview.ocr_provider}). Local Tesseract is not installed — type or confirm visible USNs in the OCR text box above and click Parse &amp; Verify again.</div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
+            {["matched", "ambiguous", "duplicate", "conflict", "unmatched", "unmarked"].map((k) => (
+              <div key={k} className="editorial-soft p-2">
+                <div className="font-bold text-sm tabular-nums">{preview.summary?.[k] ?? 0}</div>
+                <div className="text-[10px] text-[var(--muted)]">{k}</div>
+              </div>
+            ))}
+          </div>
+
+          {(preview.conflicts?.length > 0 || preview.duplicates?.length > 0) && (
+            <div className="p-3 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] space-y-1">
+              <div className="font-bold">Commit Blocked — Resolve Errors:</div>
+              {[...(preview.conflicts || []), ...(preview.duplicates || [])].map((err, i) => (
+                <div key={i}>• {err.token}: {err.error}</div>
+              ))}
+            </div>
+          )}
+
+          {preview.ambiguous?.map((a) => (
+            <div key={a.source_token} className="p-3 rounded-xl bg-[var(--cream-warn-bg)] text-[var(--cream-warn-ink)] flex flex-wrap items-center justify-between gap-2">
+              <span>Ambiguous suffix <code>{a.source_token}</code> ({a.proposed_status})</span>
+              <select
+                value={resolutions[a.source_token] || ""}
+                onChange={(e) => setResolutions({ ...resolutions, [a.source_token]: Number(e.target.value) })}
+                className="field-select !w-auto !min-h-[32px] !py-1 !text-xs"
+              >
+                <option value="">Choose exact student...</option>
+                {a.candidates.map((c) => <option key={c.student_id} value={c.student_id}>{c.usn} — {c.name}</option>)}
+              </select>
+            </div>
+          ))}
+
+          {preview.rows?.length > 0 && (
+            <div className="max-h-48 overflow-y-auto border border-[var(--border)] rounded-xl">
+              <table className="data-table text-xs">
+                <thead><tr><th>Token</th><th>USN</th><th>Name</th><th>Proposed</th><th>Source</th></tr></thead>
+                <tbody>
+                  {preview.rows.map((r, idx) => (
+                    <tr key={idx}>
+                      <td className="font-mono">{r.source_token}</td>
+                      <td className="font-mono font-semibold">{r.usn}</td>
+                      <td>{r.name}</td>
+                      <td><span className={`pill ${r.proposed_status === "Absent" ? "pill-red" : "pill-green"}`}>{r.proposed_status}</span></td>
+                      <td className="text-[var(--muted)]">{r.source_location}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {(preview.detected_mode === "absent-list" || preview.detected_mode === "present-list") && (
+            <label className="editorial-soft p-3 flex items-start gap-2.5 cursor-pointer">
+              <input type="checkbox" checked={completeListConfirmed} onChange={(e) => setCompleteListConfirmed(e.target.checked)} className="mt-0.5" />
+              <span>
+                <strong>Complete list declaration:</strong> Everyone not listed will be marked{" "}
+                <strong>{preview.detected_mode === "absent-list" ? "Present" : "Absent"}</strong> (otherwise kept Unmarked).
+              </span>
+            </label>
+          )}
+
+          <button type="button" disabled={blocked} onClick={handleCommitSession} className="btn-ink">
+            Commit Session Attendance
+          </button>
+        </div>
       )}
 
-      {/* Committed Records + Absence Proofs + Audit Trail */}
+      {/* Multi-Date CSV / Excel Sheet Preview Panel */}
+      {sheetPreview && (
+        <div className="editorial-card p-5 space-y-3 text-xs animate-reveal">
+          <div className="flex flex-wrap justify-between items-center gap-2">
+            <h2 className="font-serif-display text-lg font-medium">Multi-Date Spreadsheet Preview</h2>
+            <div className="flex gap-2">
+              {sheetPreview.errors?.length > 0 && (
+                <button type="button" onClick={() => downloadErrorsCsv(sheetPreview.errors, "attendance_import_errors.csv")} className="btn-outline !min-h-[30px] !py-1 !px-3">
+                  Download Error Report
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!sheetPreview.valid_rows}
+                onClick={async () => {
+                  const res = await api(`/attendance/commit?course_id=${selectedCourseId}`, { method: "POST", body: sheetPreview.valid_records });
+                  setToast({ msg: `Imported ${res.imported}, updated ${res.updated}.`, type: "success" });
+                  setSheetPreview(null);
+                  loadAll();
+                }}
+                className="btn-ink !min-h-[30px] !py-1 !px-3"
+              >
+                Commit {sheetPreview.valid_rows} Valid Rows
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 gap-2 text-center">
+            <div className="editorial-soft p-2"><div className="font-bold">{sheetPreview.total_rows}</div><div className="text-[10px] text-[var(--muted)]">Total</div></div>
+            <div className="editorial-soft p-2"><div className="font-bold text-[var(--mint-ink)]">{sheetPreview.valid_rows}</div><div className="text-[10px] text-[var(--muted)]">Valid</div></div>
+            <div className="editorial-soft p-2"><div className="font-bold text-[var(--pink-err-ink)]">{sheetPreview.rejected_rows}</div><div className="text-[10px] text-[var(--muted)]">Rejected</div></div>
+            <div className="editorial-soft p-2"><div className="font-bold">{sheetPreview.duplicate_rows}</div><div className="text-[10px] text-[var(--muted)]">Duplicates</div></div>
+          </div>
+          {sheetPreview.errors?.length > 0 && (
+            <div className="p-3 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] max-h-32 overflow-y-auto space-y-0.5">
+              {sheetPreview.errors.map((err, i) => <div key={i}>Row {err.row} ({err.usn}): {err.error}</div>)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Bottom 3-Column Committed Records + Absence Proofs + Audit Trail */}
       <div className="grid lg:grid-cols-3 gap-5">
         <div className="editorial-card overflow-hidden">
           <div className="px-4 py-3 border-b border-[var(--border)] font-serif-display font-medium text-base">Committed ({date})</div>

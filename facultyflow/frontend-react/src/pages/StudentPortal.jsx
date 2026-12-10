@@ -6,6 +6,17 @@ import { Toast } from "../components/Toast";
 
 ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip);
 
+function calcClassesNeeded(attended, total, target = 75) {
+  if (!total) return null;
+  const pctNow = (attended / total) * 100;
+  if (pctNow >= target) {
+    const canMiss = Math.floor((attended - (target / 100) * total) / (target / 100));
+    return { status: "safe", canMiss: Math.max(0, canMiss) };
+  }
+  const needed = Math.ceil(((target / 100) * total - attended) / (1 - target / 100));
+  return { status: "need", needed: Math.max(1, needed) };
+}
+
 export default function StudentPortal() {
   const [courses, setCourses] = useState([]);
   const [studentMe, setStudentMe] = useState({ courses: [] });
@@ -17,6 +28,9 @@ export default function StudentPortal() {
   const [corrId, setCorrId] = useState("");
   const [corrStatus, setCorrStatus] = useState("Present");
   const [corrReason, setCorrReason] = useState("");
+  const [markAppealId, setMarkAppealId] = useState("");
+  const [markAppealVal, setMarkAppealVal] = useState("");
+  const [markAppealReason, setMarkAppealReason] = useState("");
   const [expSessId, setExpSessId] = useState("1");
   const [expReason, setExpReason] = useState("");
   const [expFile, setExpFile] = useState(null);
@@ -47,6 +61,22 @@ export default function StudentPortal() {
   }, []);
 
   const cieScores = studentMe.courses?.[0]?.cie_scores || [];
+  const displayCourses = courses.length > 0 ? courses : (studentMe.courses || []).map((sc) => ({
+    offering_id: sc.course_id,
+    course_id: sc.course_id,
+    course_code: sc.course_code,
+    course_name: sc.course_name,
+    section: `Sem ${sc.semester}`,
+    attendance_pct: sc.attendance_pct,
+    risk_level: sc.attendance_status === "Critical" ? "Red" : sc.attendance_status === "Safe" ? "Green" : "Yellow",
+    plain_language: `${sc.attended} attended / ${sc.total_classes} classes conducted (${sc.attendance_pct ?? 0}%)`,
+    policy: { min_attendance_pct: 75 },
+    recovery: (() => {
+      const c = calcClassesNeeded(sc.attended || 0, sc.total_classes || 0, 75);
+      if (!c) return { explanation: "No classes held yet." };
+      return { explanation: c.status === "need" ? `Attend next ${c.needed} consecutive classes to reach 75%.` : `Safe buffer: you can miss up to ${c.canMiss} classes and stay >=75%.` };
+    })(),
+  }));
 
   return (
     <div className="space-y-6 animate-reveal">
@@ -59,7 +89,7 @@ export default function StudentPortal() {
 
       {/* Course Cards First */}
       <div className="grid md:grid-cols-2 gap-4">
-        {courses.map((c) => {
+        {displayCourses.map((c) => {
           const pct = c.attendance_pct ?? 0;
           const legacyCourse = studentMe.courses?.find((sc) => sc.course_id === c.course_id);
           return (
@@ -124,6 +154,28 @@ export default function StudentPortal() {
           <form onSubmit={async (e) => {
             e.preventDefault();
             try {
+              await api("/student/correction-request", { method: "POST", body: { mark_id: Number(markAppealId), requested_marks: Number(markAppealVal), reason: markAppealReason } });
+              setMarkAppealId(""); setMarkAppealVal(""); setMarkAppealReason("");
+              setToast({ msg: "Submitted mark correction appeal to HOD queue.", type: "success" });
+            } catch (e2) { setToast({ msg: e2.message, type: "error" }); }
+          }} className="pt-2 border-t border-[var(--border)] space-y-2">
+            <div className="font-semibold">Appeal a CIE Mark</div>
+            <select required value={markAppealId} onChange={(e) => setMarkAppealId(e.target.value)} className="field-select">
+              <option value="">Select CIE assessment...</option>
+              {cieScores.filter((s) => s.mark_id).map((s) => (
+                <option key={s.mark_id} value={s.mark_id}>{s.assessment_name} ({s.marks_obtained}/{s.max_marks})</option>
+              ))}
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <input required type="number" step="0.5" min={0} value={markAppealVal} onChange={(e) => setMarkAppealVal(e.target.value)} placeholder="Expected marks" className="field-input" />
+              <input required value={markAppealReason} onChange={(e) => setMarkAppealReason(e.target.value)} placeholder="Reason" className="field-input" />
+            </div>
+            <button type="submit" className="btn-outline w-full">Submit Mark Appeal</button>
+          </form>
+
+          <form onSubmit={async (e) => {
+            e.preventDefault();
+            try {
               await api(`/attendance/${corrId}/correction-requests`, { method: "POST", body: { requested_status: corrStatus, reason: corrReason } });
               setCorrId(""); setCorrReason(""); setToast({ msg: "Submitted to HOD Inbox.", type: "success" });
             } catch (e2) { setToast({ msg: e2.message, type: "error" }); }
@@ -146,6 +198,28 @@ export default function StudentPortal() {
               ))}
             </div>
           )}
+
+          <form onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await api("/student/correction-request", { method: "POST", body: { mark_id: Number(markAppealId), requested_marks: Number(markAppealVal), reason: markAppealReason } });
+              setMarkAppealId(""); setMarkAppealVal(""); setMarkAppealReason("");
+              setToast({ msg: "Submitted mark correction appeal to HOD queue.", type: "success" });
+            } catch (e2) { setToast({ msg: e2.message, type: "error" }); }
+          }} className="pt-2 border-t border-[var(--border)] space-y-2">
+            <div className="font-semibold">Appeal a CIE Mark</div>
+            <select required value={markAppealId} onChange={(e) => setMarkAppealId(e.target.value)} className="field-select">
+              <option value="">Select CIE assessment...</option>
+              {cieScores.filter((s) => s.mark_id).map((s) => (
+                <option key={s.mark_id} value={s.mark_id}>{s.assessment_name} ({s.marks_obtained}/{s.max_marks})</option>
+              ))}
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <input required type="number" step="0.5" min={0} value={markAppealVal} onChange={(e) => setMarkAppealVal(e.target.value)} placeholder="Expected marks" className="field-input" />
+              <input required value={markAppealReason} onChange={(e) => setMarkAppealReason(e.target.value)} placeholder="Reason" className="field-input" />
+            </div>
+            <button type="submit" className="btn-outline w-full">Submit Mark Appeal</button>
+          </form>
 
           <form onSubmit={async (e) => {
             e.preventDefault();
@@ -180,6 +254,28 @@ export default function StudentPortal() {
         <div className="editorial-card p-5 space-y-3">
           <div className="font-serif-display text-lg font-medium">Private Grievances</div>
           <p className="text-[var(--muted)]">Strictly isolated from faculty; handled by HOD or escalated to Principal.</p>
+          <form onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await api("/student/correction-request", { method: "POST", body: { mark_id: Number(markAppealId), requested_marks: Number(markAppealVal), reason: markAppealReason } });
+              setMarkAppealId(""); setMarkAppealVal(""); setMarkAppealReason("");
+              setToast({ msg: "Submitted mark correction appeal to HOD queue.", type: "success" });
+            } catch (e2) { setToast({ msg: e2.message, type: "error" }); }
+          }} className="pt-2 border-t border-[var(--border)] space-y-2">
+            <div className="font-semibold">Appeal a CIE Mark</div>
+            <select required value={markAppealId} onChange={(e) => setMarkAppealId(e.target.value)} className="field-select">
+              <option value="">Select CIE assessment...</option>
+              {cieScores.filter((s) => s.mark_id).map((s) => (
+                <option key={s.mark_id} value={s.mark_id}>{s.assessment_name} ({s.marks_obtained}/{s.max_marks})</option>
+              ))}
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <input required type="number" step="0.5" min={0} value={markAppealVal} onChange={(e) => setMarkAppealVal(e.target.value)} placeholder="Expected marks" className="field-input" />
+              <input required value={markAppealReason} onChange={(e) => setMarkAppealReason(e.target.value)} placeholder="Reason" className="field-input" />
+            </div>
+            <button type="submit" className="btn-outline w-full">Submit Mark Appeal</button>
+          </form>
+
           <form onSubmit={async (e) => {
             e.preventDefault();
             const res = await api("/complaints", { method: "POST", body: { category: cmpCategory, escalate_to_principal: cmpEscalate, description: cmpDesc } }).catch((e2) => { setToast({ msg: e2.message, type: "error" }); return null; });

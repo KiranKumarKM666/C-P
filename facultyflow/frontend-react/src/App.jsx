@@ -74,7 +74,7 @@ function ProtectedLayout({ children, staffOnly = false }) {
   return (
     <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)]">
       <Navbar />
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6">{children}</main>
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">{children}</main>
       <Chatbot />
     </div>
   );

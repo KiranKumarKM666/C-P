@@ -62,6 +62,37 @@ def list_students(course_id: int, db: Session = Depends(get_db),
             for s in rows]
 
 
+DEMO_STUDENTS = [
+    ("3BR25AI001", "Aarav Sharma"),
+    ("3BR25AI002", "Bhavana Rao"),
+    ("3BR25AI003", "Chetan Gowda"),
+    ("3BR25AI004", "Divya Nair"),
+    ("3BR25AI005", "Eshan Verma"),
+    ("3BR25AI006", "Farah Khan"),
+    ("3BR25AI007", "Girish Hegde"),
+    ("3BR25AI008", "Harshitha B"),
+    ("3BR25AI009", "Ibrahim Syed"),
+    ("3BR25AI010", "Jhanvi Reddy"),
+    ("3BR25AI011", "Karthik Menon"),
+    ("3BR25AI012", "Lavanya Shetty"),
+    ("3BR25AI013", "Manoj Kulkarni"),
+    ("3BR25AI014", "Nandini Joshi"),
+    ("3BR25AI015", "Pranav Patil"),
+]
+
+
+def _enroll_student_with_user(db: Session, course_id: int, usn: str, name: str, email: str | None = None) -> tuple[Student, str]:
+    """Create course enrollment and matching Student Portal user account if absent."""
+    clean_usn = usn.strip().upper()
+    clean_name = name.strip()
+    stu_email = (email or f"{clean_usn.lower()}@student.college.edu").strip().lower()
+    s = Student(usn=clean_usn, name=clean_name, email=stu_email, course_id=course_id)
+    db.add(s)
+    if not db.query(User).filter(User.email == stu_email).first():
+        db.add(User(name=clean_name, email=stu_email, password_hash=hash_password("student123"), role="student"))
+    return s, stu_email
+
+
 @router.post("/courses/{course_id}/students", status_code=201)
 def add_student(course_id: int, body: StudentCreate, db: Session = Depends(get_db),
                 user: User = Depends(require_role(*STAFF))):
@@ -69,13 +100,27 @@ def add_student(course_id: int, body: StudentCreate, db: Session = Depends(get_d
     usn = body.usn.strip().upper()
     if db.query(Student).filter(Student.usn == usn, Student.course_id == course_id).first():
         raise HTTPException(409, f"USN {usn} already exists")
-    s = Student(usn=usn, name=body.name.strip(), email=(body.email or f"{usn.lower()}@student.college.edu"), course_id=course_id)
-    db.add(s)
-    stu_email = s.email.strip().lower()
-    if not db.query(User).filter(User.email == stu_email).first():
-        db.add(User(name=s.name, email=stu_email, password_hash=hash_password("student123"), role="student"))
+    s, stu_email = _enroll_student_with_user(db, course_id, usn, body.name, body.email)
     db.commit()
     return {"student_id": s.student_id, "usn": s.usn, "name": s.name, "login_email": stu_email}
+
+
+@router.post("/courses/{course_id}/students/demo", status_code=201)
+def seed_demo_students_for_course(course_id: int, db: Session = Depends(get_db),
+                                   user: User = Depends(require_role(*STAFF))):
+    """Idempotently enroll the synthetic 15-student demo cohort into a course."""
+    get_course_for_user(db, user, course_id)
+    existing = {u.upper() for (u,) in db.query(Student.usn).filter(Student.course_id == course_id).all()}
+    added = 0
+    for usn, name in DEMO_STUDENTS:
+        if usn.upper() in existing:
+            continue
+        _enroll_student_with_user(db, course_id, usn, name)
+        existing.add(usn.upper())
+        added += 1
+    db.commit()
+    total = db.query(Student).filter(Student.course_id == course_id).count()
+    return {"added": added, "total_enrolled": total, "default_password": "student123"}
 
 
 @router.delete("/courses/{course_id}/students/{student_id}")
@@ -195,7 +240,14 @@ def dashboard(course_id: int | None = None,
 
 
 TEMPLATES = {
-    "students": "usn,name,email\n1XX23CS001,Asha Rao,asha@example.com\n",
+    "students": (
+        "usn,name,email\n"
+        "3BR25AI001,Aarav Sharma,3br25ai001@student.college.edu\n"
+        "3BR25AI002,Bhavana Rao,3br25ai002@student.college.edu\n"
+        "3BR25AI003,Chetan Gowda,3br25ai003@student.college.edu\n"
+        "3BR25AI004,Divya Nair,3br25ai004@student.college.edu\n"
+        "3BR25AI005,Eshan Verma,3br25ai005@student.college.edu\n"
+    ),
     "attendance": "usn,date,status,reason\n1XX23CS001,2026-11-10,Present,\n1XX23CS002,2026-11-10,Absent,Medical leave\n",
     "marks": "usn,assessment,max_marks,marks\n1XX23CS001,Test 1,25,22.5\n1XX23CS002,Test 1,25,AB\n",
 }

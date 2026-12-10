@@ -5,8 +5,9 @@ import { Toast } from "../components/Toast";
 import { useCourse } from "../context/CourseContext";
 
 export default function Dashboard() {
-  const { selectedCourseId, selectedCourse } = useCourse();
+  const { selectedCourseId, selectedCourse, selectCourse } = useCourse();
   const [dash, setDash] = useState(null);
+  const [allCoursesDash, setAllCoursesDash] = useState([]);
   const [hodDash, setHodDash] = useState(null);
   const [today, setToday] = useState({ date: "", periods: [] });
   const [search, setSearch] = useState("");
@@ -17,12 +18,14 @@ export default function Dashboard() {
 
   const loadAll = async () => {
     try {
-      const [d, hd, t] = await Promise.all([
+      const [d, allC, hd, t] = await Promise.all([
         selectedCourseId ? api(`/dashboard?course_id=${selectedCourseId}`) : Promise.resolve(null),
+        api("/dashboard").catch(() => []),
         api("/hod/dashboard").catch(() => null),
         api("/me/today").catch(() => ({ date: "", periods: [] })),
       ]);
       setDash(d);
+      setAllCoursesDash(Array.isArray(allC) ? allC : []);
       setHodDash(hd);
       setToday(t);
     } catch (e) {
@@ -105,6 +108,42 @@ export default function Dashboard() {
         ))}
       </div>
 
+      {/* Course Breakdown Across All Assigned Courses (from past web) */}
+      {allCoursesDash.length > 0 && (
+        <div className="space-y-2.5">
+          <h2 className="font-serif-display text-lg font-medium">Course Breakdown & Performance</h2>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
+            {allCoursesDash.map((c) => (
+              <div
+                key={c.course_id}
+                className={`editorial-card p-4 space-y-2 ${c.course_id === selectedCourseId ? "!border-[var(--coral)]" : ""}`}
+              >
+                <div className="flex justify-between items-start">
+                  <div>
+                    <div className="font-mono text-[11px] text-[var(--muted)]">{c.course_code} • Sem {c.semester}</div>
+                    <div className="font-semibold text-sm">{c.course_name}</div>
+                  </div>
+                  <span className="pill pill-neutral">{c.total_students} stds</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <span className="pill pill-green">{c.safe} Safe</span>
+                  <span className="pill pill-amber">{c.advisory} Adv</span>
+                  <span className="pill pill-red">{c.critical} Crit</span>
+                  <span className="pill pill-lilac">{c.low_cie} Low CIE</span>
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button type="button" onClick={() => selectCourse(c.course_id)} className="btn-outline !min-h-[30px] !py-1 !px-2.5 !text-[11px]">
+                    {c.course_id === selectedCourseId ? "Active" : "Focus"}
+                  </button>
+                  <Link to="/attendance" onClick={() => selectCourse(c.course_id)} className="btn-ink !min-h-[30px] !py-1 !px-2.5 !text-[11px]">Attend</Link>
+                  <Link to="/academics" onClick={() => selectCourse(c.course_id)} className="btn-outline !min-h-[30px] !py-1 !px-2.5 !text-[11px]">Marks</Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Two-Column Core Flow: Today's Schedule (2/3) + Risk Heatmap (1/3) */}
       <div className="grid lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2 editorial-card p-5 space-y-4">
@@ -166,7 +205,7 @@ export default function Dashboard() {
 
         {/* Clean 4-Tier Department Summary */}
         <div className="editorial-card p-5 space-y-3">
-          <h2 className="font-serif-display text-lg font-medium">Course Risk Summary</h2>
+          <h2 className="font-serif-display text-lg font-medium">Early-Warning Risk Heatmap</h2>
           <div className="space-y-2 text-xs">
             {(hodDash?.course_heatmap || []).map((c) => (
               <div key={c.course_id} className="editorial-soft p-3 space-y-1.5">
@@ -188,7 +227,7 @@ export default function Dashboard() {
       {/* Cohort Table with Meaningful Threshold Bar (75% marker) */}
       <div className="editorial-card overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-serif-display text-lg font-medium">Student Standing vs 75% Attendance Bar</h2>
+          <h2 className="font-serif-display text-lg font-medium">Student Standing vs 75% Cutoff Bar</h2>
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -202,7 +241,7 @@ export default function Dashboard() {
               <tr>
                 <th>USN</th>
                 <th>Student</th>
-                <th>Standing vs 75%Cutoff</th>
+                <th>Standing vs 75% Cutoff</th>
                 <th>CIE %</th>
                 <th>Risk</th>
                 <th>Explainability Triggers</th>

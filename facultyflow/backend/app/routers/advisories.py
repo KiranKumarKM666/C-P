@@ -165,6 +165,7 @@ def my_records(db: Session = Depends(get_db), user: User = Depends(require_role(
         for m in marks:
             if m.marks_obtained is not None and m.max_marks:
                 cie_scores.append({
+                    "mark_id": m.mark_id,
                     "assessment_name": m.assessment_name,
                     "marks_obtained": m.marks_obtained,
                     "max_marks": m.max_marks,

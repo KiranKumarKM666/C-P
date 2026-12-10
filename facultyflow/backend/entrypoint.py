@@ -25,6 +25,15 @@ def init_db():
             from app.models import User
             user_count = db.query(User).count()
 
+            seed_enabled = os.getenv("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
+            if seed_enabled and user_count == 0:
+                db.close()
+                from app.seed import main as seed_main
+                seed_main()
+                db = SessionLocal()
+                user_count = db.query(User).count()
+                print(f"[DEPLOY] Full demo dataset seeded ({user_count} users created).")
+
             if os.getenv("RESET_DEMO_PASSWORDS", "").strip().lower() in ("1", "true", "yes"):
                 from app.auth import hash_password
                 password_by_role = {

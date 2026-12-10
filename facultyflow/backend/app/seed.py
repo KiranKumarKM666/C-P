@@ -46,9 +46,11 @@ def main():
         if d.weekday() < 5:
             days.append(d)
     for i, nm in enumerate(NAMES):
-        s = Student(usn=f"1XX23CS{i + 1:03d}", name=nm, course_id=c1.course_id,
-                    email="asha@college.edu" if i == 0 else f"{nm.split()[0].lower()}@college.edu")
+        stu_email = "asha@college.edu" if i == 0 else f"{nm.split()[0].lower()}@college.edu"
+        s = Student(usn=f"1XX23CS{i + 1:03d}", name=nm, course_id=c1.course_id, email=stu_email)
         db.add(s)
+        if i > 0 and not db.query(User).filter(User.email == stu_email).first():
+            db.add(User(name=nm, email=stu_email, password_hash=hash_password("student123"), role="student"))
         db.flush()
         for day in days:
             db.add(Attendance(student_id=s.student_id, course_id=c1.course_id, date=day,
@@ -60,6 +62,18 @@ def main():
             obtained = round(min(mx, max(0, mx * (lvl + random.uniform(-0.1, 0.1)))), 1)
             db.add(Mark(student_id=s.student_id, course_id=c1.course_id, assessment_name=an,
                         max_marks=mx, marks_obtained=obtained, is_absent=False))
+    # Populate CS302 (c2) with a synthetic demo cohort so both courses start ready
+    from .routers.courses import DEMO_STUDENTS
+    for idx_demo, (usn_d, nm_d) in enumerate(DEMO_STUDENTS[:10]):
+        d_email = f"{usn_d.lower()}@student.college.edu"
+        sd = Student(usn=usn_d, name=nm_d, course_id=c2.course_id, email=d_email)
+        db.add(sd)
+        if not db.query(User).filter(User.email == d_email).first():
+            db.add(User(name=nm_d, email=d_email, password_hash=hash_password("student123"), role="student"))
+        db.flush()
+        for day in days[:5]:
+            db.add(Attendance(student_id=sd.student_id, course_id=c2.course_id, date=day,
+                              status="Present" if (idx_demo + day.day) % 4 != 0 else "Absent"))
     db.flush()
     # Seed Phase 1-4 Offerings, Policy, 8-period Timetable & Sample Guardians for immediate demo loop
     off1 = CourseOffering(course_id=c1.course_id, department="CSE", term="2026-Odd", section="A",

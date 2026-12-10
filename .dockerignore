@@ -14,6 +14,14 @@
 **/.codex
 **/.opencode
 **/.qwen
+**/.github
+**/.antigravity*
+**/all-skills
+**/private_uploads
+**/node_modules
+facultyflow/frontend-3d
+*.pdf
+*.log
 *.db
 *.sqlite
 *.sqlite3

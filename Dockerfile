@@ -1,6 +1,6 @@
 # Build the React frontend
 FROM node:20-alpine AS frontend-build
-WORKDIR /build
+WORKDIR /src/frontend-react
 COPY facultyflow/frontend-react/package*.json ./
 RUN npm ci
 COPY facultyflow/frontend-react/ ./
@@ -29,7 +29,7 @@ RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 
 # Copy backend and freshly built frontend
 COPY facultyflow/backend /app/backend
-COPY --from=frontend-build /build/../frontend /app/frontend
+COPY --from=frontend-build /src/frontend /app/frontend
 
 WORKDIR /app/backend
 

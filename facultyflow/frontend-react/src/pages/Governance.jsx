@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, downloadBlob, getUser } from "../api";
 import { Toast } from "../components/Toast";
 import { useCourse } from "../context/CourseContext";
@@ -24,7 +25,7 @@ const QUEUES = [
 export default function Governance({ defaultTab = "roster" }) {
   const user = getUser();
   const isHod = user?.role === "admin";
-  const { selectedCourseId, selectedCourse, selectedOffering, offerings, refreshCourses } = useCourse();
+  const { selectedCourseId, selectedCourse, selectedOffering, offerings, courses, selectCourse, refreshCourses } = useCourse();
   const [tab, setTab] = useState(defaultTab);
   const [toast, setToast] = useState({ msg: "", type: "success" });
 
@@ -63,6 +64,8 @@ export default function Governance({ defaultTab = "roster" }) {
   const [uEmail, setUEmail] = useState("");
   const [uRole, setURole] = useState("faculty");
   const [uPass, setUPass] = useState("faculty123");
+  const [editingUser, setEditingUser] = useState(null);
+  const [resetRequests, setResetRequests] = useState([]);
   const [delFacultyId, setDelFacultyId] = useState("");
   const [delOfferingId, setDelOfferingId] = useState("");
   const [delReason, setDelReason] = useState("");
@@ -79,17 +82,19 @@ export default function Governance({ defaultTab = "roster" }) {
       if (stus?.length && !guardianStudentId) setGuardianStudentId(String(stus[0].student_id));
     }
     if (isHod) {
-      const [ib, cmps, pols, us, st] = await Promise.all([
+      const [ib, cmps, pols, us, pwr, st] = await Promise.all([
         api("/hod/inbox").catch(() => null),
         api("/complaints").catch(() => []),
         api("/policies").catch(() => []),
         api("/users").catch(() => []),
+        api("/auth/password-requests").catch(() => []),
         api("/settings").catch(() => null),
       ]);
       setInbox(ib?.queues || {});
       setComplaints(cmps || []);
       setPolicies(pols || []);
       setUsers(us || []);
+      setResetRequests(pwr || []);
       if (st) setSettings(st);
       const facs = (us || []).filter((u) => u.role === "faculty");
       if (facs.length) {
@@ -130,84 +135,161 @@ export default function Governance({ defaultTab = "roster" }) {
         </div>
       </div>
 
-      {/* TAB 1: Student Roster & Guardian Consent */}
+      {/* TAB 1: Enrolled Student Roster (Reference Photo 4: Left Roster Table + Right Enroll/Bulk Cards + Demo Loader) */}
       {tab === "roster" && (
         <div className="space-y-5 text-xs">
-          <div className="grid lg:grid-cols-3 gap-5">
-            <form onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                if (editing) {
-                  await api(`/courses/${selectedCourseId}/students/${editing.student_id}`, { method: "PUT", body: { usn, name, email: email || undefined } });
-                  setToast({ msg: `Updated ${usn}.`, type: "success" });
-                } else {
-                  await api(`/courses/${selectedCourseId}/students`, { method: "POST", body: { usn, name, email: email || undefined } });
-                  setToast({ msg: `Added ${usn} to course roster.`, type: "success" });
-                }
-                setEditing(null); setUsn(""); setName(""); setEmail(""); loadAll();
-              } catch (e2) { setToast({ msg: e2.message, type: "error" }); }
-            }} className="editorial-card p-5 space-y-2.5">
-              <div className="font-serif-display text-lg font-medium">{editing ? `Edit ${editing.usn}` : "Add Student"}</div>
-              <input required value={usn} onChange={(e) => setUsn(e.target.value)} placeholder="USN" className="field-input font-mono" />
-              <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" className="field-input" />
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" className="field-input" />
-              <button type="submit" className="btn-coral w-full">{editing ? "Update" : "Add Student"}</button>
-            </form>
-
-            <form onSubmit={async (e) => {
-              e.preventDefault(); if (!uploadFile) return;
-              const fd = new FormData(); fd.append("file", uploadFile);
-              const res = await api(`/courses/${selectedCourseId}/students/upload`, { method: "POST", body: fd }).catch((e2) => { setToast({ msg: e2.message, type: "error" }); return null; });
-              if (res) { setToast({ msg: `Uploaded ${res.inserted ?? res.created ?? 0} students.`, type: "success" }); setUploadFile(null); loadAll(); }
-            }} className="editorial-card p-5 space-y-3">
-              <div className="flex justify-between items-center">
-                <span className="font-serif-display text-lg font-medium">Bulk CSV / Excel</span>
-                <button type="button" onClick={() => downloadBlob("/templates/students", "students_template.csv")} className="text-[var(--coral)] underline">Template</button>
+          <div className="editorial-card p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div>
+                <div className="font-serif-display text-lg font-medium">Enrolled Student Roster</div>
+                <div className="text-[11px] text-[var(--muted)]">
+                  {selectedCourse ? `${selectedCourse.course_code} — ${selectedCourse.course_name}` : "Active Course"} • Added students get Student Portal login (default password: <code className="font-mono">student123</code>)
+                </div>
               </div>
-              <input type="file" accept=".csv,.xlsx" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} required className="block w-full" />
-              <button type="submit" className="btn-ink w-full">Upload Roster</button>
-            </form>
+              {courses.length > 1 && (
+                <select value={selectedCourseId || ""} onChange={(e) => selectCourse(e.target.value)} className="field-select !w-auto !min-h-[34px] !py-1 !text-xs font-medium">
+                  {courses.map((c) => <option key={c.course_id} value={c.course_id}>{c.course_code} — {c.course_name}</option>)}
+                </select>
+              )}
+            </div>
 
-            <form onSubmit={async (e) => {
-              e.preventDefault();
-              await api("/guardian-links", { method: "POST", body: { student_id: Number(guardianStudentId), guardian_name: gName, phone: gPhone, verified: true, opt_in: optIn, allow_marks: allowMarks } });
-              setGName(""); setToast({ msg: "Saved verified guardian consent.", type: "success" });
-            }} className="editorial-card p-5 space-y-2.5">
-              <div className="font-serif-display text-lg font-medium">Guardian Opt-In Link</div>
-              <select value={guardianStudentId} onChange={(e) => setGuardianStudentId(e.target.value)} className="field-select">
-                {students.map((s) => <option key={s.student_id} value={s.student_id}>{s.usn} — {s.name}</option>)}
-              </select>
-              <input required value={gName} onChange={(e) => setGName(e.target.value)} placeholder="Guardian Name" className="field-input" />
-              <input required value={gPhone} onChange={(e) => setGPhone(e.target.value)} placeholder="+9198..." className="field-input font-mono" />
-              <div className="flex gap-3">
-                <label className="flex items-center gap-1"><input type="checkbox" checked={optIn} onChange={(e) => setOptIn(e.target.checked)} /> Opt-In</label>
-                <label className="flex items-center gap-1"><input type="checkbox" checked={allowMarks} onChange={(e) => setAllowMarks(e.target.checked)} /> Marks OK</label>
-              </div>
-              <button type="submit" className="btn-outline w-full">Save Link</button>
-            </form>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="pill pill-green font-mono">{students.length} Total Enrolled</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api(`/courses/${selectedCourseId}/students/demo`, { method: "POST" });
+                    setToast({ msg: res.added ? `Added ${res.added} demo students (password: student123).` : "All 15 demo students are already enrolled in this course.", type: "success" });
+                    await refreshCourses();
+                    loadAll();
+                  } catch (err) { setToast({ msg: err.message, type: "error" }); }
+                }}
+                className="btn-outline !min-h-[34px] !py-1 !px-3.5 !text-xs"
+              >
+                + Load Demo Students (15)
+              </button>
+              <Link to="/attendance" className="btn-ink !min-h-[34px] !py-1 !px-3.5 !text-xs no-underline">
+                Take Attendance →
+              </Link>
+            </div>
           </div>
 
-          <div className="editorial-card overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[var(--border)] flex justify-between items-center gap-2">
-              <span className="font-serif-display text-lg font-medium">Course Roster ({filtered.length})</span>
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search..." className="field-input !w-56 !min-h-[34px] !py-1" />
+          <div className="grid lg:grid-cols-12 gap-5 items-start">
+            {/* LEFT WIDE: Class Roster Table */}
+            <div className="lg:col-span-7 editorial-card overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[var(--border)] flex flex-wrap justify-between items-center gap-2">
+                <span className="font-serif-display text-lg font-medium">Class Roster ({filtered.length})</span>
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, USN, or email..." className="field-input !w-60 !min-h-[34px] !py-1 text-xs" />
+              </div>
+              <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
+                <table className="data-table">
+                  <thead><tr><th>USN</th><th>Full Name</th><th>Email Address</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {filtered.map((s) => (
+                      <tr key={s.student_id}>
+                        <td className="font-mono font-semibold whitespace-nowrap">{s.usn}</td>
+                        <td className="font-medium">{s.name}</td>
+                        <td className="text-[var(--muted)] font-mono text-[11px]">{s.email}</td>
+                        <td className="flex gap-1.5">
+                          <button type="button" onClick={() => { setEditing(s); setUsn(s.usn); setName(s.name); setEmail(s.email || ""); }} className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]">Edit</button>
+                          <button type="button" onClick={() => api(`/courses/${selectedCourseId}/students/${s.student_id}`, { method: "DELETE" }).then(() => { setToast({ msg: `Removed ${s.usn}`, type: "success" }); refreshCourses(); loadAll(); })} className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px] text-[var(--pink-err-ink)]">Remove</button>
+                        </td>
+                      </tr>
+                    ))}
+                    {filtered.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="text-center text-[var(--muted)] py-8 space-y-2">
+                          <div>No students matched or enrolled in this course yet.</div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await api(`/courses/${selectedCourseId}/students/demo`, { method: "POST" });
+                              setToast({ msg: `Added ${res.added} demo students.`, type: "success" });
+                              await refreshCourses();
+                              loadAll();
+                            }}
+                            className="btn-coral !min-h-[32px] !py-1 !px-4 !text-xs"
+                          >
+                            + Load Demo Student List (15)
+                          </button>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <table className="data-table">
-              <thead><tr><th>USN</th><th>Name</th><th>Email</th><th>Actions</th></tr></thead>
-              <tbody>
-                {filtered.map((s) => (
-                  <tr key={s.student_id}>
-                    <td className="font-mono font-semibold">{s.usn}</td>
-                    <td>{s.name}</td>
-                    <td className="text-[var(--muted)]">{s.email}</td>
-                    <td className="flex gap-1.5">
-                      <button type="button" onClick={() => { setEditing(s); setUsn(s.usn); setName(s.name); setEmail(s.email || ""); }} className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]">Edit</button>
-                      <button type="button" onClick={() => api(`/courses/${selectedCourseId}/students/${s.student_id}`, { method: "DELETE" }).then(() => { setToast({ msg: `Removed ${s.usn}`, type: "success" }); loadAll(); })} className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px] text-[var(--pink-err-ink)]">Remove</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+            {/* RIGHT STACKED: Add Individual Student + Bulk Roster Upload + Guardian Link */}
+            <div className="lg:col-span-5 space-y-5">
+              <form onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  if (editing) {
+                    await api(`/courses/${selectedCourseId}/students/${editing.student_id}`, { method: "PUT", body: { usn, name, email: email || undefined } });
+                    setToast({ msg: `Updated ${usn}.`, type: "success" });
+                  } else {
+                    const res = await api(`/courses/${selectedCourseId}/students`, { method: "POST", body: { usn, name, email: email || undefined } });
+                    setToast({ msg: `Enrolled ${res.usn}. Portal login: ${res.login_email} (pw: student123)`, type: "success" });
+                  }
+                  setEditing(null); setUsn(""); setName(""); setEmail("");
+                  await refreshCourses();
+                  loadAll();
+                } catch (e2) { setToast({ msg: e2.message, type: "error" }); }
+              }} className="editorial-card p-5 space-y-3">
+                <div className="flex justify-between items-center">
+                  <span className="font-serif-display text-lg font-medium">{editing ? `Edit ${editing.usn}` : "Add Individual Student"}</span>
+                  {editing && <button type="button" onClick={() => { setEditing(null); setUsn(""); setName(""); setEmail(""); }} className="text-[var(--muted)]">Cancel</button>}
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">USN (Roll Number)</label>
+                  <input required value={usn} onChange={(e) => setUsn(e.target.value)} placeholder="e.g. 3BR25AI066" className="field-input font-mono" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">Full Name</label>
+                  <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Student full name" className="field-input" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">Email (for Student Portal)</label>
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Leave blank to auto-create from USN" className="field-input" />
+                </div>
+                <button type="submit" className="btn-coral w-full">{editing ? "Save Student Changes" : "+ Enroll Student"}</button>
+              </form>
+
+              <form onSubmit={async (e) => {
+                e.preventDefault(); if (!uploadFile) return;
+                const fd = new FormData(); fd.append("file", uploadFile);
+                const res = await api(`/courses/${selectedCourseId}/students/upload`, { method: "POST", body: fd }).catch((e2) => { setToast({ msg: e2.message, type: "error" }); return null; });
+                if (res) { setToast({ msg: `Uploaded ${res.imported ?? res.created ?? 0} students.`, type: "success" }); setUploadFile(null); await refreshCourses(); loadAll(); }
+              }} className="editorial-card p-5 space-y-3">
+                <div className="flex justify-between items-center">
+                  <span className="font-serif-display text-lg font-medium">Bulk Roster Upload</span>
+                  <button type="button" onClick={() => downloadBlob("/templates/students", "students_template.csv")} className="text-[var(--coral)] font-semibold hover:underline">↓ CSV Template</button>
+                </div>
+                <p className="text-[11px] text-[var(--muted)]">Upload class list with columns: <code className="font-mono">usn, name, email</code></p>
+                <input type="file" accept=".csv,.xlsx" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} required className="block w-full" />
+                <button type="submit" className="btn-ink w-full">Upload CSV / Excel Roster</button>
+              </form>
+
+              <form onSubmit={async (e) => {
+                e.preventDefault();
+                await api("/guardian-links", { method: "POST", body: { student_id: Number(guardianStudentId), guardian_name: gName, phone: gPhone, verified: true, opt_in: optIn, allow_marks: allowMarks } });
+                setGName(""); setToast({ msg: "Saved verified guardian consent.", type: "success" });
+              }} className="editorial-card p-5 space-y-2.5">
+                <div className="font-serif-display text-lg font-medium">Guardian Opt-In Link</div>
+                <select value={guardianStudentId} onChange={(e) => setGuardianStudentId(e.target.value)} className="field-select">
+                  {students.map((s) => <option key={s.student_id} value={s.student_id}>{s.usn} — {s.name}</option>)}
+                </select>
+                <input required value={gName} onChange={(e) => setGName(e.target.value)} placeholder="Guardian Name" className="field-input" />
+                <input required value={gPhone} onChange={(e) => setGPhone(e.target.value)} placeholder="+9198..." className="field-input font-mono" />
+                <div className="flex gap-3">
+                  <label className="flex items-center gap-1"><input type="checkbox" checked={optIn} onChange={(e) => setOptIn(e.target.checked)} /> Opt-In</label>
+                  <label className="flex items-center gap-1"><input type="checkbox" checked={allowMarks} onChange={(e) => setAllowMarks(e.target.checked)} /> Marks OK</label>
+                </div>
+                <button type="submit" className="btn-outline w-full">Save Guardian Link</button>
+              </form>
+            </div>
           </div>
         </div>
       )}
@@ -353,18 +435,75 @@ export default function Governance({ defaultTab = "roster" }) {
 
           <form onSubmit={async (e) => {
             e.preventDefault();
-            await api("/users", { method: "POST", body: { name: uName, email: uEmail, role: uRole, password: uPass } });
-            setUName(""); setUEmail(""); setToast({ msg: "Account created.", type: "success" }); loadAll();
+            try {
+              if (editingUser) {
+                const body = { name: uName, email: uEmail, role: uRole };
+                if (uPass) body.password = uPass;
+                await api(`/users/${editingUser.user_id}`, { method: "PUT", body });
+                setToast({ msg: `Updated ${uEmail}.`, type: "success" });
+              } else {
+                await api("/users", { method: "POST", body: { name: uName, email: uEmail, role: uRole, password: uPass } });
+                setToast({ msg: "Account created.", type: "success" });
+              }
+              setEditingUser(null); setUName(""); setUEmail(""); setUPass("faculty123"); loadAll();
+            } catch (e2) { setToast({ msg: e2.message, type: "error" }); }
           }} className="editorial-card p-5 space-y-2.5">
-            <div className="font-serif-display text-lg font-medium">Create User ({users.length})</div>
+            <div className="font-serif-display text-lg font-medium">{editingUser ? `Edit ${editingUser.name}` : `Create User (${users.length})`}</div>
             <input required value={uName} onChange={(e) => setUName(e.target.value)} placeholder="Name" className="field-input" />
             <input required type="email" value={uEmail} onChange={(e) => setUEmail(e.target.value)} placeholder="email@college.edu" className="field-input" />
             <div className="grid grid-cols-2 gap-2">
               <select value={uRole} onChange={(e) => setURole(e.target.value)} className="field-select"><option value="faculty">faculty</option><option value="admin">admin</option><option value="student">student</option></select>
-              <input required type="password" value={uPass} onChange={(e) => setUPass(e.target.value)} className="field-input" />
+              <input type="password" value={uPass} onChange={(e) => setUPass(e.target.value)} placeholder={editingUser ? "New password (optional)" : "Password"} className="field-input" required={!editingUser} />
             </div>
-            <button type="submit" className="btn-outline">Create Account</button>
+            <div className="flex gap-2">
+              <button type="submit" className="btn-outline flex-1">{editingUser ? "Save User" : "Create Account"}</button>
+              {editingUser && <button type="button" onClick={() => { setEditingUser(null); setUName(""); setUEmail(""); }} className="btn-outline">Cancel</button>}
+            </div>
           </form>
+
+          {/* Users Directory & Password Help Table (from past web) */}
+          <div className="lg:col-span-2 editorial-card overflow-hidden">
+            <div className="px-5 py-3 border-b border-[var(--border)] flex justify-between items-center">
+              <span className="font-serif-display text-lg font-medium">User Directory &amp; Password Requests</span>
+              <span className="pill pill-neutral">{users.length} users • {resetRequests.filter((r) => r.status === "Pending").length} pending resets</span>
+            </div>
+            <div className="grid lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border)]">
+              <div className="max-h-64 overflow-y-auto">
+                <table className="data-table">
+                  <thead><tr><th>Name</th><th>Role</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {users.map((u) => (
+                      <tr key={u.user_id}>
+                        <td><div className="font-medium">{u.name}</div><div className="text-[11px] text-[var(--muted)]">{u.email}</div></td>
+                        <td><span className="pill pill-neutral font-mono">{u.role}</span></td>
+                        <td className="flex gap-1.5">
+                          <button type="button" onClick={() => { setEditingUser(u); setUName(u.name); setUEmail(u.email); setURole(u.role); setUPass(""); }} className="btn-outline !min-h-[26px] !py-0.5 !px-2 !text-[10px]">Edit</button>
+                          <button type="button" onClick={() => api(`/users/${u.user_id}`, { method: "DELETE" }).then(() => { setToast({ msg: `Deleted ${u.email}`, type: "success" }); loadAll(); }).catch((e2) => setToast({ msg: e2.message, type: "error" }))} className="btn-outline !min-h-[26px] !py-0.5 !px-2 !text-[10px] text-[var(--pink-err-ink)]">Delete</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="p-4 space-y-2 max-h-64 overflow-y-auto">
+                <div className="font-semibold text-[var(--muted)]">Password Reset Queue</div>
+                {resetRequests.map((r) => (
+                  <div key={r.request_id} className="editorial-soft p-2.5 flex justify-between items-center gap-2">
+                    <div><div className="font-semibold">{r.email}</div><div className="text-[10px] text-[var(--muted)]">{r.reason || "No note"} • {r.status}</div></div>
+                    {r.status === "Pending" && (
+                      <button type="button" onClick={async () => {
+                        const pw = window.prompt(`New temporary password for ${r.email}:`, "student123");
+                        if (!pw) return;
+                        await api(`/auth/password-requests/${r.request_id}/resolve`, { method: "POST", body: { new_password: pw } });
+                        setToast({ msg: `Reset resolved for ${r.email}`, type: "success" }); loadAll();
+                      }} className="btn-ink !min-h-[28px] !py-0.5 !px-2.5">Resolve</button>
+                    )}
+                  </div>
+                ))}
+                {resetRequests.length === 0 && <div className="text-[var(--muted)] py-4 text-center">No password help requests.</div>}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -472,3 +472,114 @@ def test_14_login_and_spa_assets():
         me = client.get("/api/auth/me", headers=hdr)
         assert me.status_code == 200
         assert me.json()["email"] == email and me.json()["role"] == exp_role
+
+
+def test_15_multiformat_attendance_and_marks_uploads():
+    import io
+    import pandas as pd
+    from PIL import Image
+
+    fac = login("meera@college.edu", "faculty123")
+    # Build tiny valid 4x4 PNG for photo upload verification
+    img_buf = io.BytesIO()
+    Image.new("RGB", (4, 4), color="white").save(img_buf, format="PNG")
+    png_bytes = img_buf.getvalue()
+
+    # 1. Attendance multi-format: .xlsx, .txt, and Photo PNG with confirmed transcription
+    att_xlsx_buf = io.BytesIO()
+    pd.DataFrame([{"usn": "1XX23CS001", "status": "Present"}, {"usn": "1XX23CS034", "status": "OD"}]).to_excel(att_xlsx_buf, index=False)
+
+    s_att = _setup_session(fac, period=6, day="2026-12-08")
+    r_xlsx = client.post(
+        f"/api/sessions/{s_att}/attendance-imports/preview", headers=fac,
+        files={"file": ("att.xlsx", att_xlsx_buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert r_xlsx.status_code == 200 and r_xlsx.json()["source_type"] == "xlsx" and r_xlsx.json()["can_commit"] is True
+
+    r_txt = client.post(
+        f"/api/sessions/{s_att}/attendance-imports/preview", headers=fac,
+        files={"file": ("roll.txt", b"ABSENT: 1XX23CS034", "text/plain")},
+    )
+    assert r_txt.status_code == 200 and r_txt.json()["source_type"] == "txt" and r_txt.json()["can_commit"] is True
+
+    r_img_empty = client.post(
+        f"/api/sessions/{s_att}/attendance-imports/preview", headers=fac,
+        files={"file": ("board.png", png_bytes, "image/png")},
+    )
+    assert r_img_empty.status_code == 200 and r_img_empty.json()["requires_transcription"] is True
+
+    r_img_ok = client.post(
+        f"/api/sessions/{s_att}/attendance-imports/preview", headers=fac,
+        files={"file": ("board.png", png_bytes, "image/png")},
+        data={"raw_text": "ABSENT: 1XX23CS034"},
+    )
+    assert r_img_ok.status_code == 200 and r_img_ok.json()["can_commit"] is True
+
+    # 2. Marks multi-format: Draft assessment accepts CSV (with ambiguous 021 resolution), Excel, TXT, and Photo -> Publish syncs to Matrix
+    ass_r = client.post("/api/assessments", headers=fac, json={
+        "offering_id": 1, "title": "Test-MultiFormat", "date": "2026-12-08", "assessment_type": "CIE", "max_marks": 25, "weight": 1.0,
+    })
+    assert ass_r.status_code == 201
+    aid = ass_r.json()["assessment_id"]
+
+    # CSV with ambiguous suffix "021" + valid "1XX23CS034" + blank row
+    csv_bytes = b"roll_no,score\n021,22\n1XX23CS034,\n"
+    m_csv = client.post(
+        f"/api/assessments/{aid}/marks-imports/preview", headers=fac,
+        files={"file": ("marks.csv", csv_bytes, "text/csv")},
+    ).json()
+    assert m_csv["source_type"] == "csv" and m_csv["can_commit"] is False and len(m_csv["ambiguous"]) == 1
+    chosen_id = m_csv["ambiguous"][0]["candidates"][0]["student_id"]
+    m_commit = client.post(
+        f"/api/marks-imports/{m_csv['preview_id']}/commit", headers=fac,
+        json={"idempotency_key": f"mcsv-{uuid.uuid4()}", "resolutions": {"021": chosen_id}},
+    )
+    assert m_commit.status_code == 200 and m_commit.json()["committed_count"] == 2
+
+    # Publish syncs scored marks into Course Marks Matrix
+    pub = client.post(f"/api/assessments/{aid}/publish", headers=fac)
+    assert pub.status_code == 200 and pub.json()["is_published"] is True
+    mtx = client.get("/api/courses/1/marks", headers=fac).json()
+    assert "Test-MultiFormat" in mtx["assessments"]
+
+    # Excel + TXT + Photo preview for Marks
+    mk_xlsx = io.BytesIO()
+    pd.DataFrame([{"usn": "1XX23CS001", "marks": "24"}, {"usn": "1XX23CS034", "marks": "AB"}]).to_excel(mk_xlsx, index=False)
+    m_xl = client.post(
+        f"/api/assessments/{aid}/marks-imports/preview", headers=fac,
+        files={"file": ("cie.xlsx", mk_xlsx.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()
+    assert m_xl["source_type"] == "xlsx" and m_xl["can_commit"] is True
+
+    m_txt = client.post(
+        f"/api/assessments/{aid}/marks-imports/preview", headers=fac,
+        files={"file": ("cie.txt", b"1XX23CS001 24\n1XX23CS034 AB", "text/plain")},
+    ).json()
+    assert m_txt["source_type"] == "txt" and m_txt["can_commit"] is True
+
+    m_img = client.post(
+        f"/api/assessments/{aid}/marks-imports/preview", headers=fac,
+        files={"file": ("sheet.png", png_bytes, "image/png")},
+        data={"raw_text": "1XX23CS001 23\n1XX23CS034 AB"},
+    ).json()
+    assert m_img["source_type"].startswith("ocr:") and m_img["can_commit"] is True
+
+    # 3. Demo Student List loader populates a course idempotently & enables attendance immediately
+    hod = login("hod@college.edu", "admin123")
+    with SessionLocal() as db:
+        meera = db.query(User).filter(User.email == "meera@college.edu").first()
+        mid = meera.user_id
+    new_c = client.post("/api/courses", headers=hod, json={
+        "course_name": "Operating Systems Demo", "course_code": f"OS{uuid.uuid4().hex[:4].upper()}", "semester": 4, "faculty_id": mid,
+    }).json()
+    d1 = client.post(f"/api/courses/{new_c['course_id']}/students/demo", headers=fac)
+    assert d1.status_code == 201 and d1.json()["added"] == 15
+    d2 = client.post(f"/api/courses/{new_c['course_id']}/students/demo", headers=fac)
+    assert d2.status_code == 201 and d2.json()["added"] == 0
+    roster_after = client.get(f"/api/courses/{new_c['course_id']}/students", headers=fac).json()
+    assert len(roster_after) == 15
+    att_ok = client.post("/api/attendance", headers=fac, json={
+        "course_id": new_c["course_id"], "date": "2026-12-08",
+        "records": [{"student_id": roster_after[0]["student_id"], "status": "Present"}],
+    })
+    assert att_ok.status_code == 200 and att_ok.json()["saved"] == 1

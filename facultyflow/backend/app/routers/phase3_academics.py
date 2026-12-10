@@ -1,11 +1,9 @@
 """Phase 3: Assessments, Marks Import Preview/Commit (blank != 0), Student Summaries & Private Course Resources."""
-import hashlib
 import json
-import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -15,10 +13,10 @@ from sqlalchemy.orm import Session
 from ..auth import get_current_user, require_role
 from ..database import get_db
 from ..models import (
-    Assessment, Course, CourseOffering, CourseResource, MarkRecord, MarksImport,
+    Assessment, Course, CourseOffering, CourseResource, Mark, MarkRecord, MarksImport,
     Student, User,
 )
-from ..services import policy_calc
+from ..services import import_pipeline, policy_calc
 from .phase1_academic import write_audit
 from .phase2_schedule import _authorize_offering_actor, _ensure_tz
 
@@ -27,17 +25,6 @@ STAFF = ("faculty", "admin")
 PRIVATE_RES_DIR = Path(__file__).resolve().parents[2] / "private_uploads" / "resources"
 ALLOWED_RES_EXTS = {".pdf", ".txt", ".md", ".csv"}
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
-
-MARK_STATUS_WORDS = {
-    "a": ("Absent", None),
-    "ab": ("Absent", None),
-    "absent": ("Absent", None),
-    "ns": ("Not Submitted", None),
-    "not submitted": ("Not Submitted", None),
-    "ex": ("Exempt", None),
-    "exempt": ("Exempt", None),
-    "": ("Not Submitted", None),
-}
 
 
 class AssessmentIn(BaseModel):
@@ -51,6 +38,7 @@ class AssessmentIn(BaseModel):
 
 class MarksCommitIn(BaseModel):
     idempotency_key: str = Field(min_length=6)
+    resolutions: Dict[str, int] = Field(default_factory=dict)
 
 
 @router.get("/assessments")
@@ -91,6 +79,37 @@ def create_assessment(body: AssessmentIn, db: Session = Depends(get_db), user: U
     return {"assessment_id": a.assessment_id, "title": a.title, "max_marks": a.max_marks, "is_published": a.is_published}
 
 
+def _sync_published_assessment_to_matrix(db: Session, off: CourseOffering, assessment: Assessment) -> None:
+    """Propagate committed scored/absent rows into the Course Marks Matrix once published."""
+    if not assessment.is_published:
+        return
+    records = db.query(MarkRecord).filter(MarkRecord.assessment_id == assessment.assessment_id).all()
+    for r in records:
+        if r.status not in ("Scored", "Zero", "Absent"):
+            continue
+        is_ab = r.status == "Absent"
+        score_val = None if is_ab else r.score
+        existing = db.query(Mark).filter(
+            Mark.course_id == off.course_id,
+            Mark.student_id == r.student_id,
+            Mark.assessment_name == assessment.title,
+        ).first()
+        if existing:
+            if not existing.is_locked:
+                existing.max_marks = assessment.max_marks
+                existing.marks_obtained = score_val
+                existing.is_absent = is_ab
+        else:
+            db.add(Mark(
+                student_id=r.student_id,
+                course_id=off.course_id,
+                assessment_name=assessment.title,
+                max_marks=assessment.max_marks,
+                marks_obtained=score_val,
+                is_absent=is_ab,
+            ))
+
+
 @router.post("/assessments/{assessment_id}/publish")
 def publish_assessment(assessment_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
     a = db.get(Assessment, assessment_id)
@@ -100,82 +119,17 @@ def publish_assessment(assessment_id: int, db: Session = Depends(get_db), user: 
     _authorize_offering_actor(db, user, off, a.date)
     old = a.is_published
     a.is_published = True
+    _sync_published_assessment_to_matrix(db, off, a)
     write_audit(db, user, "assessment.publish", "Assessment", assessment_id, str(old), "True")
     db.commit()
     return {"assessment_id": assessment_id, "is_published": True}
 
 
-def _match_student(tok: str, roster: list[Student]):
-    up = tok.strip().upper()
-    exact = [s for s in roster if s.usn.upper() == up]
-    if len(exact) == 1:
-        return "matched", exact[0]
-    suf = [s for s in roster if s.usn.upper().endswith(up)]
-    if len(suf) == 1:
-        return "matched", suf[0]
-    if len(suf) > 1:
-        return "ambiguous", suf
-    return "unmatched", None
-
-
-def _parse_marks_lines(raw_text: str, max_marks: float, roster: list[Student]) -> dict:
-    rows, errors, duplicates, unmatched = [], [], [], []
-    seen = set()
-    for ln_no, raw_ln in enumerate(raw_text.splitlines(), 1):
-        line = raw_ln.strip()
-        if not line:
-            continue
-        # Formats: "021 18", "123 - 18", "1RV24CS021, 18", "034", "034 A"
-        m = re.match(r"^([A-Z0-9]{2,20})(?:[\s,\-:]+(.*))?$", line, re.IGNORECASE)
-        if not m:
-            errors.append({"line": ln_no, "raw": line, "error": "Unparseable line"})
-            continue
-        tok = m.group(1).strip().upper()
-        val_raw = (m.group(2) or "").strip()
-        if tok in seen:
-            duplicates.append({"line": ln_no, "token": tok, "error": f"Duplicate USN token {tok}"})
-            continue
-        seen.add(tok)
-
-        kind, match = _match_student(tok, roster)
-        if kind != "matched":
-            unmatched.append({"line": ln_no, "token": tok, "reason": kind})
-            continue
-
-        low_val = val_raw.lower()
-        if low_val in MARK_STATUS_WORDS:
-            st, score = MARK_STATUS_WORDS[low_val]
-            rows.append({
-                "line": ln_no, "token": tok, "student_id": match.student_id, "usn": match.usn,
-                "name": match.name, "status": st, "score": score,
-            })
-        else:
-            try:
-                num = float(val_raw)
-            except ValueError:
-                errors.append({"line": ln_no, "token": tok, "error": f"Non-numeric mark '{val_raw}'"})
-                continue
-            if num < 0 or num > max_marks:
-                errors.append({"line": ln_no, "token": tok, "error": f"Score {num} out of valid range [0, {max_marks}]"})
-                continue
-            st = "Zero" if num == 0 else "Scored"
-            rows.append({
-                "line": ln_no, "token": tok, "student_id": match.student_id, "usn": match.usn,
-                "name": match.name, "status": st, "score": num,
-            })
-
-    can_commit = len(errors) == 0 and len(duplicates) == 0 and len(rows) > 0
-    return {
-        "file_hash": hashlib.sha256(raw_text.encode("utf-8")).hexdigest(),
-        "rows": rows, "errors": errors, "duplicates": duplicates, "unmatched": unmatched,
-        "can_commit": can_commit,
-    }
-
-
 @router.post("/assessments/{assessment_id}/marks-imports/preview")
-def preview_marks_import(
+async def preview_marks_import(
     assessment_id: int,
-    raw_text: str = Form(...),
+    file: Optional[UploadFile] = File(default=None),
+    raw_text: Optional[str] = Form(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(require_role(*STAFF)),
 ):
@@ -188,7 +142,20 @@ def preview_marks_import(
     if not roster:
         raise HTTPException(400, "Offering roster is empty")
 
-    parsed = _parse_marks_lines(raw_text, a.max_marks, roster)
+    if file is not None:
+        raw = await file.read()
+        fname = file.filename or "upload"
+    elif raw_text is not None:
+        raw = raw_text.encode("utf-8")
+        fname = "pasted.txt"
+    else:
+        raise HTTPException(400, "Provide either a file upload (CSV, XLSX, TXT, Photo) or raw_text")
+
+    try:
+        parsed = import_pipeline.parse_marks_source(raw, fname, a.max_marks, roster, override_text=raw_text)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
     preview_id = str(uuid.uuid4())
     imp = MarksImport(
         preview_id=preview_id, assessment_id=assessment_id, actor_id=user.user_id,
@@ -215,11 +182,34 @@ def commit_marks_import(preview_id: str, body: MarksCommitIn, db: Session = Depe
     off = db.get(CourseOffering, a.offering_id)
     _authorize_offering_actor(db, user, off, a.date)
     payload = json.loads(imp.payload_json)
-    if not payload["can_commit"] or payload["errors"] or payload["duplicates"] or not payload["rows"]:
+    if payload.get("errors") or payload.get("duplicates"):
         raise HTTPException(400, "Cannot commit marks import while errors or duplicates exist")
 
+    roster_ids = {s.student_id for s in db.query(Student).filter(Student.course_id == off.course_id).all()}
+    resolved_rows = list(payload.get("rows", []))
+    unresolved = []
+    for amb in payload.get("ambiguous", []):
+        tok = amb["source_token"]
+        chosen_sid = body.resolutions.get(tok)
+        cand_ids = {c["student_id"] for c in amb["candidates"]}
+        if chosen_sid and chosen_sid in cand_ids:
+            chosen = next(c for c in amb["candidates"] if c["student_id"] == chosen_sid)
+            resolved_rows.append({
+                "token": tok, "student_id": chosen["student_id"], "usn": chosen["usn"],
+                "name": chosen["name"], "status": amb["proposed_status"], "score": amb.get("score"),
+            })
+        else:
+            unresolved.append(tok)
+
+    if unresolved:
+        raise HTTPException(400, f"Resolve ambiguous USN tokens first: {', '.join(unresolved)}")
+    if not resolved_rows:
+        raise HTTPException(400, "No valid student mark rows to commit")
+
     committed = 0
-    for r in payload["rows"]:
+    for r in resolved_rows:
+        if r["student_id"] not in roster_ids:
+            continue
         rec = db.query(MarkRecord).filter(
             MarkRecord.assessment_id == a.assessment_id,
             MarkRecord.student_id == r["student_id"],
@@ -233,6 +223,10 @@ def commit_marks_import(preview_id: str, body: MarksCommitIn, db: Session = Depe
                 score=r["score"], status=r["status"],
             ))
         committed += 1
+
+    if a.is_published:
+        db.flush()
+        _sync_published_assessment_to_matrix(db, off, a)
 
     imp.idempotency_key = body.idempotency_key
     imp.committed_at = datetime.now(timezone.utc)
