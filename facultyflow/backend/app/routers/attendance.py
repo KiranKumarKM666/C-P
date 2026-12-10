@@ -26,14 +26,14 @@ def save_attendance(body: AttendanceIn, db: Session = Depends(get_db),
     if bad:
         raise HTTPException(400, f"Student(s) {bad} are not in this course")
     existing = {a.student_id: a for a in db.query(Attendance).filter(
-        Attendance.course_id == body.course_id, Attendance.date == body.date)}
+        Attendance.course_id == body.course_id, Attendance.date == body.date, Attendance.period == body.period)}
     for r in body.records:
         if r.student_id in existing:
             existing[r.student_id].status = r.status
             existing[r.student_id].reason = r.reason.strip() if r.reason and r.reason.strip() else None
         else:
             db.add(Attendance(student_id=r.student_id, course_id=body.course_id,
-                              date=body.date, status=r.status,
+                              date=body.date, period=body.period, status=r.status,
                               reason=r.reason.strip() if r.reason and r.reason.strip() else None))
     db.commit()
     return {"saved": len(body.records), "date": body.date.isoformat()}

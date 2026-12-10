@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, downloadBlob, getUser } from "../api";
+import ParentNotifications from "../components/ParentNotifications";
 import { Toast } from "../components/Toast";
 import { useCourse } from "../context/CourseContext";
 
@@ -126,6 +127,7 @@ export default function Governance({ defaultTab = "roster" }) {
           {[
             { id: "roster", label: "Roster & Guardians" },
             { id: "reports", label: "Reports (PDF / XLSX)" },
+            { id: "parent", label: "Parent WhatsApp" },
             ...(isHod ? [{ id: "inbox", label: "HOD Inbox (5 Queues)" }, { id: "settings", label: "Courses, Users & Policy" }] : []),
           ].map((t) => (
             <button key={t.id} type="button" onClick={() => setTab(t.id)} className={`px-3.5 py-1.5 rounded-full transition-colors ${tab === t.id ? "bg-[var(--ink)] text-white font-semibold" : "text-[var(--muted)]"}`}>
@@ -295,6 +297,10 @@ export default function Governance({ defaultTab = "roster" }) {
       )}
 
       {/* TAB 2: 7 Reports Export */}
+      {tab === "parent" && (
+        <ParentNotifications key={selectedCourseId} courseId={selectedCourseId} students={students} isAdmin={isHod} />
+      )}
+
       {tab === "reports" && (
         <div className="space-y-5 text-xs">
           <div className="editorial-card p-4 flex flex-wrap items-center gap-3">

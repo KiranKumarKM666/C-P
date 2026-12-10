@@ -1,0 +1,219 @@
+{
+  "name": "FacultyFlow | Individual marks reports",
+  "active": false,
+  "nodes": [
+    {
+      "id": "b89f5d06-02b1-45c0-8a26-90798374d9f4",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e634dba9-0cb1-48c0-9c41-2c292f75f0f8",
+      "name": "Claim queued deliveries",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://facultyflow.example.invalid/api/parent-notifications/worker/claim/marks_report",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow worker header"
+        }
+      }
+    },
+    {
+      "id": "be506495-521d-4490-9dc9-8f5b542cec36",
+      "name": "Expand claimed jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.jobs.map(job => ({ json: job, pairedItem: { item: 0 } }))"
+      }
+    },
+    {
+      "id": "07fc1d75-a13d-4854-b7b3-19dcce813097",
+      "name": "Send Meta template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/vREPLACE/REPLACE_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.message }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Meta Cloud API bearer header"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "35a5c1b9-3b50-47d5-8377-5676d52e30b9",
+      "name": "Classify provider outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const status = Number($json.statusCode)\nconst providerId = $json.body?.messages?.[0]?.id\nconst retryHeader = $json.headers?.['retry-after']\nconst seconds = Number(retryHeader)\nconst time = Number.isFinite(seconds) ? seconds : (Date.parse(retryHeader) - Date.now()) / 1000\nlet result = 'unknown'\nif (status >= 200 && status < 300 && typeof providerId === 'string') result = 'accepted'\nelse if (status === 429) result = 'rate_limited'\nelse if (status >= 400 && status < 500 && status !== 408) result = 'rejected'\nreturn { json: {\n  claim_token: $('Expand claimed jobs').item.json.claim_token,\n  outcome: result,\n  provider_id: result === 'accepted' ? providerId : null,\n  retry_after_seconds: Number.isFinite(time) ? Math.max(0, Math.min(86400, Math.ceil(time))) : 0\n} }"
+      }
+    },
+    {
+      "id": "ad969e38-4490-486c-a02a-dcd4a689f656",
+      "name": "Record outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://facultyflow.example.invalid/api/parent-notifications/worker/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow worker header"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Claim queued deliveries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim queued deliveries": {
+      "main": [
+        [
+          {
+            "node": "Expand claimed jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand claimed jobs": {
+      "main": [
+        [
+          {
+            "node": "Send Meta template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Meta template": {
+      "main": [
+        [
+          {
+            "node": "Classify provider outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify provider outcome": {
+      "main": [
+        [
+          {
+            "node": "Record outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 300
+  }
+}
