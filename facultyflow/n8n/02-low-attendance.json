@@ -1,0 +1,279 @@
+{
+  "name": "FacultyFlow | Low attendance alerts",
+  "active": false,
+  "nodes": [
+    {
+      "id": "5b67ec36-6df2-43c2-bd36-7b2ee5735c58",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e1419e48-f552-4fdc-9dfc-08415320c9ba",
+      "name": "Claim queued deliveries",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://facultyflow.example.invalid/api/parent-notifications/worker/claim/low_attendance",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow worker header"
+        }
+      }
+    },
+    {
+      "id": "bb90fd0f-6438-4237-a392-f07d435211d9",
+      "name": "Expand claimed jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.jobs.map(job => ({ json: job, pairedItem: { item: 0 } }))"
+      }
+    },
+    {
+      "id": "f626964a-e5bc-4fa5-9c0f-752d42949ff5",
+      "name": "Send Meta template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/vREPLACE/REPLACE_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.message }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Meta Cloud API bearer header"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b3a3053c-face-42ee-b5a8-b974ce5e9fdb",
+      "name": "Classify provider outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const status = Number($json.statusCode)\nconst providerId = $json.body?.messages?.[0]?.id\nconst retryHeader = $json.headers?.['retry-after']\nconst seconds = Number(retryHeader)\nconst time = Number.isFinite(seconds) ? seconds : (Date.parse(retryHeader) - Date.now()) / 1000\nlet result = 'unknown'\nif (status >= 200 && status < 300 && typeof providerId === 'string') result = 'accepted'\nelse if (status === 429) result = 'rate_limited'\nelse if (status >= 400 && status < 500 && status !== 408) result = 'rejected'\nreturn { json: {\n  claim_token: $('Expand claimed jobs').item.json.claim_token,\n  outcome: result,\n  provider_id: result === 'accepted' ? providerId : null,\n  retry_after_seconds: Number.isFinite(time) ? Math.max(0, Math.min(86400, Math.ceil(time))) : 0\n} }"
+      }
+    },
+    {
+      "id": "54e818c2-fba3-457c-843e-23e58c79c16d",
+      "name": "Record outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://facultyflow.example.invalid/api/parent-notifications/worker/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow worker header"
+        }
+      }
+    },
+    {
+      "id": "4e80e982-c546-45f1-b3ef-43be14d5af0e",
+      "name": "Daily at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        280
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "aa914413-01a5-4dd7-ba41-bd352c5f2e1e",
+      "name": "Evaluate attendance records",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        280
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://facultyflow.example.invalid/api/parent-notifications/worker/scan-attendance",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 240000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow worker header"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Claim queued deliveries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim queued deliveries": {
+      "main": [
+        [
+          {
+            "node": "Expand claimed jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand claimed jobs": {
+      "main": [
+        [
+          {
+            "node": "Send Meta template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Meta template": {
+      "main": [
+        [
+          {
+            "node": "Classify provider outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify provider outcome": {
+      "main": [
+        [
+          {
+            "node": "Record outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Evaluate attendance records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 300
+  }
+}

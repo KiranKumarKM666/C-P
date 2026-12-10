@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..auth import get_current_user, require_role
+from ..auth import get_course_for_user, get_current_user, require_role
 from ..database import get_db
 from ..models import (
     AbsenceExplanation, AttendanceCorrectionRequest, ClassSession, Complaint,
@@ -328,12 +328,16 @@ def hod_inbox(db: Session = Depends(get_db), user: User = Depends(require_role("
 
 @router.post("/guardian-links", status_code=201)
 def upsert_guardian_link(body: GuardianLinkIn, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+    if body.opt_in_source.lower().strip().startswith("live:"):
+        raise HTTPException(422, "Register live WhatsApp consent through the admin endpoint")
     st = db.get(Student, body.student_id)
     if not st:
         raise HTTPException(404, "Student not found")
     off = db.query(CourseOffering).filter(CourseOffering.course_id == st.course_id).first()
     if off:
         _authorize_offering_actor(db, user, off, datetime.now(timezone.utc).date())
+    else:
+        get_course_for_user(db, user, st.course_id)
     g = GuardianLink(
         student_id=body.student_id, guardian_name=body.guardian_name.strip(),
         relationship_type=body.relationship_type, phone=body.phone.strip(),
