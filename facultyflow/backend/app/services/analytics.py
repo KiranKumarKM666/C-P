@@ -36,11 +36,14 @@ def fmt(p):
     return "N/A" if p is None else f"{p:g}"
 
 
+COUNTED_STATUSES = ("Present", "Late", "On Duty", "Excused")
+
+
 def attendance_stats(db: Session, course_id: int, date_from=None, date_to=None):
     q = db.query(
         Attendance.student_id,
         func.count(Attendance.attendance_id),
-        func.sum(case((Attendance.status.in_(("Present", "Late", "On Duty")), 1), else_=0)),
+        func.sum(case((Attendance.status.in_(COUNTED_STATUSES), 1), else_=0)),
     ).filter(Attendance.course_id == course_id)
     if date_from:
         q = q.filter(Attendance.date >= date_from)
@@ -132,7 +135,8 @@ def course_summary(db: Session, course_id: int, date_from=None, date_to=None):
             reasons.append(f"{consec_abs} consecutive absences")
             score += 3
 
-        # 4-tier Risk Level: Red, Orange, Yellow, Green
+        # Strictly non-overlapping, mutually exclusive 4-tier Risk Level:
+        # Red -> Orange -> Yellow -> Green
         red_below = SETTINGS.get("red_below", 65.0)
         if (pct is not None and pct < red_below) or low_cie_count >= 2 or (att_flag and marks_flag):
             risk_level = "Red"
@@ -142,6 +146,29 @@ def course_summary(db: Session, course_id: int, date_from=None, date_to=None):
             risk_level = "Yellow"
         else:
             risk_level = "Green"
+
+        explain = []
+        if pct is not None and pct < SETTINGS["critical_below"]:
+            explain.append({
+                "rule": "attendance_below_minimum",
+                "threshold": f"{SETTINGS['critical_below']:g}%",
+                "value": f"{fmt(pct)}%",
+                "source": f"attendance ({attended}/{total} sessions)",
+            })
+        if consec_abs >= SETTINGS.get("consecutive_absences", 3):
+            explain.append({
+                "rule": "consecutive_absences",
+                "threshold": f"{SETTINGS.get('consecutive_absences', 3)} sessions",
+                "value": f"{consec_abs} sessions",
+                "source": "recent attendance streak",
+            })
+        if cpct is not None and cpct < SETTINGS["cie_cutoff"]:
+            explain.append({
+                "rule": "cie_below_cutoff",
+                "threshold": f"{SETTINGS['cie_cutoff']:g}%",
+                "value": f"{fmt(cpct)}%",
+                "source": f"marks ({len(scored)} assessments)",
+            })
 
         if att_flag and marks_flag:
             priority = "High"
@@ -162,6 +189,8 @@ def course_summary(db: Session, course_id: int, date_from=None, date_to=None):
             "cie_pct": cpct, "class_avg_cie": class_avg_cie, "diff_from_class_avg": diff_from_avg,
             "low_cie_count": low_cie_count, "assessments": len(scored),
             "risk_level": risk_level, "risk_score": min(100, score * 10),
+            "counted_statuses": list(COUNTED_STATUSES),
+            "explain": explain,
             "reasons": reasons, "priority": priority, "_score": score,
         })
     return rows

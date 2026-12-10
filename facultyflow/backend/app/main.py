@@ -11,7 +11,10 @@ from sqlalchemy import text
 
 from .config import CORS_ORIGINS
 from .database import Base, engine
-from .routers import advisories, assistant, attendance, auth_routes, courses, marks, reports, whatsapp
+from .routers import (
+    advisories, assistant, attendance, auth_routes, courses, marks, ocr_attendance,
+    phase1_academic, phase2_schedule, phase3_academics, phase4_support, reports, whatsapp,
+)
 
 # Setup structured logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -188,7 +191,10 @@ def health():
     )
 
 
-for r in (auth_routes, courses, attendance, marks, advisories, reports, assistant, whatsapp):
+for r in (
+    auth_routes, courses, attendance, marks, advisories, reports, assistant, whatsapp, ocr_attendance,
+    phase1_academic, phase2_schedule, phase3_academics, phase4_support,
+):
     app.include_router(r.router, prefix="/api")
 
 

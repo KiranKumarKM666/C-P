@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..auth import get_course_for_user, get_current_user, require_role
@@ -13,6 +14,52 @@ from ..services.analytics import course_summary, strip_internal
 
 router = APIRouter(tags=["advisories"])
 STAFF = ("faculty", "admin")
+
+
+class GenerateAdvisoryIn(BaseModel):
+    student_id: int
+    course_id: int
+    issue_type: str | None = None
+
+
+@router.get("/advisories")
+def list_course_advisories(course_id: int, db: Session = Depends(get_db),
+                           user: User = Depends(require_role(*STAFF))):
+    get_course_for_user(db, user, course_id)
+    rows = (
+        db.query(Advisory, Student)
+        .join(Student, Student.student_id == Advisory.student_id)
+        .filter(Advisory.course_id == course_id)
+        .order_by(Advisory.created_at.desc())
+        .all()
+    )
+    return [{
+        "advisory_id": a.advisory_id,
+        "student_id": s.student_id,
+        "usn": s.usn,
+        "student_name": s.name,
+        "issue_type": a.issue_type,
+        "risk_level": a.risk_level,
+        "ai_draft": a.ai_draft,
+        "final_message": a.final_message,
+        "faculty_approved": bool(a.faculty_approved),
+        "approved_at": a.approved_at.isoformat() if a.approved_at else None,
+    } for a, s in rows]
+
+
+@router.post("/advisories/generate", status_code=201)
+def generate_advisory(body: GenerateAdvisoryIn, db: Session = Depends(get_db),
+                      user: User = Depends(require_role(*STAFF))):
+    issue = body.issue_type
+    if not issue:
+        course = get_course_for_user(db, user, body.course_id)
+        row = next((r for r in course_summary(db, course.course_id) if r["student_id"] == body.student_id), None)
+        if not row:
+            raise HTTPException(404, "Student not found in this course")
+        low_att = row["attendance_pct"] is not None and row["attendance_pct"] < SETTINGS["critical_below"]
+        low_cie = row["cie_pct"] is not None and row["cie_pct"] < SETTINGS["cie_cutoff"]
+        issue = "both" if (low_att and low_cie) else ("cie" if low_cie else "attendance")
+    return draft(DraftIn(student_id=body.student_id, course_id=body.course_id, issue_type=issue), db=db, user=user)
 
 
 @router.post("/advisories/draft", status_code=201)
@@ -147,6 +194,32 @@ def my_records(db: Session = Depends(get_db), user: User = Depends(require_role(
     return {"courses": out}
 
 
+@router.get("/student-portal")
+def student_portal_records(db: Session = Depends(get_db), user: User = Depends(require_role("student"))):
+    """Recent period-wise attendance scoped strictly to the logged-in student."""
+    from ..models import Attendance
+    rows = (
+        db.query(Attendance, Student, Course)
+        .join(Student, Student.student_id == Attendance.student_id)
+        .join(Course, Course.course_id == Attendance.course_id)
+        .filter(Student.email == user.email)
+        .order_by(Attendance.date.desc(), Attendance.period.desc(), Attendance.attendance_id.desc())
+        .limit(40)
+        .all()
+    )
+    return {
+        "recent_attendance": [{
+            "attendance_id": a.attendance_id,
+            "course_id": a.course_id,
+            "course_code": c.course_code,
+            "date": a.date.isoformat(),
+            "period": a.period,
+            "status": a.status,
+            "is_locked": bool(a.is_locked),
+        } for a, _s, c in rows]
+    }
+
+
 @router.post("/interventions", status_code=201)
 def create_intervention(body: InterventionIn, db: Session = Depends(get_db),
                         user: User = Depends(require_role(*STAFF))):
@@ -212,3 +285,36 @@ def update_intervention(intervention_id: int, body: InterventionUpdateIn, db: Se
             adv.follow_up_completed = True
     db.commit()
     return {"intervention_id": inv.intervention_id, "status": inv.status, "outcome": inv.outcome}
+
+
+from pydantic import BaseModel, Field as PydField
+
+
+class StudentContestIn(BaseModel):
+    mark_id: int
+    requested_marks: float = PydField(ge=0)
+    reason: str = PydField(min_length=3)
+
+
+@router.post("/student/correction-request", status_code=201)
+def student_contest_mark(body: StudentContestIn, db: Session = Depends(get_db),
+                         user: User = Depends(require_role("student"))):
+    """Contestability: students can submit a correction request for their own marks."""
+    from ..models import CorrectionRequest, Mark
+    mark = db.get(Mark, body.mark_id)
+    if not mark:
+        raise HTTPException(404, "Mark record not found")
+    stu = db.get(Student, mark.student_id)
+    if not stu or (stu.email or "").lower() != user.email.lower():
+        raise HTTPException(403, "Access denied")
+    if body.requested_marks > mark.max_marks:
+        raise HTTPException(400, f"Requested marks cannot exceed {mark.max_marks}")
+    cr = CorrectionRequest(
+        mark_id=mark.mark_id, student_id=stu.student_id, course_id=mark.course_id,
+        assessment_name=mark.assessment_name, current_marks=mark.marks_obtained,
+        requested_marks=body.requested_marks, reason=f"[Student Appeal] {body.reason.strip()}",
+        requested_by_id=user.user_id, requested_by_name=user.name,
+    )
+    db.add(cr)
+    db.commit()
+    return {"request_id": cr.request_id, "status": cr.status}

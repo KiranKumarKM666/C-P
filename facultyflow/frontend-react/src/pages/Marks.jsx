@@ -1,409 +1,454 @@
-import { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
-import { getStudents, getMarks, saveMarks, uploadMarks, getTemplate, editMark, requestMarkCorrection } from '../api.js'
-import { useCourse } from '../context/CourseContext.jsx'
+import { useEffect, useState } from "react";
+import { api, downloadBlob } from "../api";
+import ThreeDataPrism from "../components/ThreeDataPrism";
+import { useCourse } from "../context/CourseContext";
 
 export default function Marks() {
-  const { id } = useParams()
-  const { activeCourseId, activeCourse } = useCourse()
-  const courseId = id || activeCourseId
+  const { selectedCourseId, selectedOffering, selectedCourse } = useCourse();
+  const [tab, setTab] = useState("matrix"); // matrix | import_drafts | resources
 
-  const [students, setStudents] = useState([])
-  const [marksTable, setMarksTable] = useState({ assessments: [], rows: [] })
-  const [assessment, setAssessment] = useState('Test 1')
-  const [maxMarks, setMaxMarks] = useState(25)
-  const [entries, setEntries] = useState({}) // { student_id: { score: '', absent: false } }
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [uploading, setUploading] = useState(false)
-  const [err, setErr] = useState('')
-  const [msg, setMsg] = useState('')
+  // Legacy Matrix & Locks
+  const [matrix, setMatrix] = useState({ assessments: [], class_average: null, rows: [] });
+  const [markAudit, setMarkAudit] = useState([]);
+  const [editCell, setEditCell] = useState(null); // { markId, usn, assessment, value, reason, locked }
+  const [batchAssName, setBatchAssName] = useState("Quiz 2");
+  const [batchMax, setBatchMax] = useState(20);
+  const [batchScores, setBatchScores] = useState({});
+  const [sheetFile, setSheetFile] = useState(null);
+  const [sheetPreview, setSheetPreview] = useState(null);
 
-  const loadData = async () => {
-    if (!courseId) return
-    setLoading(true)
-    setErr('')
+  // Phase 3 Assessments (Blank != Zero)
+  const [title, setTitle] = useState("CIE-2");
+  const [maxMarks, setMaxMarks] = useState(50);
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [assessment, setAssessment] = useState(null);
+  const [assessments, setAssessments] = useState([]);
+  const [rawMarks, setRawMarks] = useState("001 44\n002 39\n003\n004 A");
+  const [preview, setPreview] = useState(null);
+
+  // Private Resources
+  const [resources, setResources] = useState([]);
+  const [resTitle, setResTitle] = useState("");
+  const [resType, setResType] = useState("notes");
+  const [examYear, setExamYear] = useState(2025);
+  const [resFile, setResFile] = useState(null);
+
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  const loadAll = async () => {
+    if (!selectedCourseId) return;
     try {
-      const [studs, mTable] = await Promise.all([
-        getStudents(courseId),
-        getMarks(courseId).catch(() => ({ assessments: [], rows: [] }))
-      ])
-      setStudents(studs)
-      setMarksTable(mTable)
-
-      const map = {}
-      studs.forEach(s => {
-        map[s.student_id] = { score: '', absent: false }
-      })
-      setEntries(map)
-    } catch (ex) {
-      setErr(ex.message)
-    } finally {
-      setLoading(false)
-    }
-  }
+      const [mtx, aud, resList, assList] = await Promise.all([
+        api(`/courses/${selectedCourseId}/marks`).catch(() => ({ assessments: [], class_average: null, rows: [] })),
+        api(`/courses/${selectedCourseId}/marks/audit`).catch(() => []),
+        api("/resources").catch(() => []),
+        selectedOffering ? api(`/assessments?offering_id=${selectedOffering.offering_id}`).catch(() => []) : Promise.resolve([]),
+      ]);
+      setMatrix(mtx || { assessments: [], class_average: null, rows: [] });
+      setMarkAudit(aud || []);
+      setResources(resList || []);
+      setAssessments(assList || []);
+      if (assList?.length && !assessment) setAssessment(assList[0]);
+    } catch {}
+  };
 
   useEffect(() => {
-    loadData()
-  }, [courseId])
+    loadAll();
+  }, [selectedCourseId, selectedOffering?.offering_id]);
 
-  const handleSave = async (e) => {
-    e.preventDefault()
-    if (!assessment.trim()) {
-      setErr('Please provide an assessment name.')
-      return
-    }
-    const max = parseFloat(maxMarks)
-    if (!max || max <= 0) {
-      setErr('Maximum marks must be greater than 0.')
-      return
-    }
-
-    setSaving(true)
-    setErr('')
-    setMsg('')
+  const handleSaveBatch = async (e) => {
+    e.preventDefault();
+    setErr("");
+    setMsg("");
     try {
-      const rows = students.map(s => {
-        const ent = entries[s.student_id] || { score: '', absent: false }
-        return {
-          student_id: s.student_id,
-          marks_obtained: ent.absent ? null : (ent.score === '' ? null : parseFloat(ent.score)),
-          is_absent: !!ent.absent,
-          absent: !!ent.absent,
-        }
-      })
+      const recs = matrix.rows
+        .filter((r) => batchScores[r.student_id] !== undefined && batchScores[r.student_id] !== "")
+        .map((r) => {
+          const val = String(batchScores[r.student_id]).trim().toUpperCase();
+          return val === "AB" || val === "A"
+            ? { student_id: r.student_id, absent: true }
+            : { student_id: r.student_id, marks_obtained: Number(val), absent: false };
+        });
+      const res = await api("/marks", {
+        method: "POST",
+        body: { course_id: selectedCourseId, assessment_name: batchAssName, max_marks: Number(batchMax), records: recs },
+      });
+      setMsg(`Saved ${res.saved} mark(s) for ${batchAssName}. Recalculated Class Avg & Ranks.`);
+      loadAll();
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
 
-      // Validation check
-      const missing = rows.find(r => !r.is_absent && r.marks_obtained === null)
-      if (missing) {
-        throw new Error('Please enter marks or check AB for every student.')
+  const handleLockAssessment = async (assName) => {
+    setErr("");
+    try {
+      await api(`/courses/${selectedCourseId}/marks/lock?assessment_name=${encodeURIComponent(assName)}`, { method: "POST" });
+      setMsg(`Locked "${assName}". Post-lock edits require HOD Correction Request approval.`);
+      loadAll();
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+
+  const submitCellChange = async (e) => {
+    e.preventDefault();
+    if (!editCell) return;
+    setErr("");
+    try {
+      if (editCell.locked) {
+        await api(`/marks/${editCell.markId}/correction-request`, {
+          method: "POST",
+          body: { requested_marks: Number(editCell.value), reason: editCell.reason },
+        });
+        setMsg(`Submitted HOD Correction Request for ${editCell.usn} (${editCell.assessment}).`);
+      } else {
+        const isAb = String(editCell.value).trim().toUpperCase() === "AB";
+        await api(`/marks/${editCell.markId}`, {
+          method: "PATCH",
+          body: { marks_obtained: isAb ? null : Number(editCell.value), is_absent: isAb, reason: editCell.reason },
+        });
+        setMsg(`Updated mark for ${editCell.usn} with audit reason.`);
       }
-
-      await saveMarks({
-        course_id: parseInt(courseId),
-        assessment_name: assessment.trim(),
-        max_marks: max,
-        records: rows
-      })
-
-      setMsg(`✓ Marks for "${assessment}" successfully saved!`)
-      // Refresh marks matrix
-      getMarks(courseId).then(setMarksTable).catch(() => {})
-    } catch (ex) {
-      setErr(ex.message)
-    } finally {
-      setSaving(false)
+      setEditCell(null);
+      loadAll();
+    } catch (e2) {
+      setErr(e2.message);
     }
-  }
+  };
 
-  const handleUpload = async (e) => {
-    const file = e.target.files[0]
-    if (!file) return
-    setUploading(true)
-    setErr('')
-    setMsg('')
+  const handleCreateAssessment = async (e) => {
+    e.preventDefault();
+    setErr("");
+    if (!selectedOffering) return setErr("Select a course with an active offering.");
     try {
-      const fd = new FormData()
-      fd.append('file', file)
-      const res = await uploadMarks(courseId, fd)
-      setMsg(`✓ Bulk Upload: ${res.imported} imported, ${res.updated} updated${res.errors?.length ? ` (${res.errors.length} skipped)` : ''}`)
-      await loadData()
-    } catch (ex) {
-      setErr(ex.message)
-    } finally {
-      setUploading(false)
-      e.target.value = ''
+      const a = await api("/assessments", {
+        method: "POST",
+        body: { offering_id: selectedOffering.offering_id, title, date, assessment_type: "CIE", max_marks: Number(maxMarks), weight: 1.0 },
+      });
+      setAssessment(a);
+      setAssessments((prev) => [...prev, a]);
+      setMsg(`Created Draft Assessment "${a.title}" (hidden from Student Portal until Published).`);
+    } catch (e2) {
+      setErr(e2.message);
     }
-  }
+  };
 
-  if (!courseId) {
-    return (
-      <div className="card empty-state">
-        <div className="text-3xl mb-2">📚</div>
-        <div className="font-semibold text-text">No Course Selected</div>
-        <p className="text-sm text-text-2 mt-1">Please select an assigned course from the top dropdown.</p>
-      </div>
-    )
-  }
+  const handlePreviewMarks = async () => {
+    if (!assessment) return setErr("Create or select an assessment first.");
+    setErr("");
+    try {
+      const fd = new FormData();
+      fd.append("raw_text", rawMarks);
+      setPreview(await api(`/assessments/${assessment.assessment_id}/marks-imports/preview`, { method: "POST", body: fd }));
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <div className="spinner w-8 h-8" />
-      </div>
-    )
-  }
+  const handleCommitMarks = async () => {
+    if (!preview) return;
+    setErr("");
+    try {
+      const res = await api(`/marks-imports/${preview.preview_id}/commit`, {
+        method: "POST",
+        body: { idempotency_key: `mk-${preview.preview_id}-${Date.now()}` },
+      });
+      setMsg(`Saved ${res.committed_count} mark record(s). Blanks kept as "Not Submitted".`);
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+
+  const handlePublish = async () => {
+    if (!assessment) return;
+    setErr("");
+    try {
+      await api(`/assessments/${assessment.assessment_id}/publish`, { method: "POST" });
+      setAssessment({ ...assessment, is_published: true });
+      setAssessments((prev) => prev.map((x) => (x.assessment_id === assessment.assessment_id ? { ...x, is_published: true } : x)));
+      setMsg(`Published "${assessment.title}" to Student Portal.`);
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+
+  const handleUploadResource = async (e) => {
+    e.preventDefault();
+    if (!selectedOffering || !resFile) return;
+    setErr("");
+    try {
+      const fd = new FormData();
+      fd.append("offering_id", String(selectedOffering.offering_id));
+      fd.append("semester", String(selectedCourse?.semester || 3));
+      fd.append("subject_code", selectedCourse?.course_code || "CS301");
+      fd.append("resource_type", resType);
+      fd.append("title", resTitle);
+      if (resType === "question_paper") fd.append("exam_year", String(examYear));
+      fd.append("file", resFile);
+      await api("/resources", { method: "POST", body: fd });
+      setResTitle("");
+      setResFile(null);
+      setMsg("Resource uploaded to private store.");
+      loadAll();
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+
+  const cieBars = matrix.rows.map((r) => ({ label: r.usn, value: r.cie_pct ?? 0 }));
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-text">
-            Internal Marks & CIE Management
-          </h1>
-          <p className="text-xs font-medium text-text-2 mt-0.5">
-            {activeCourse ? `${activeCourse.course_code} · ${activeCourse.course_name}` : `Course #${courseId}`}
-          </p>
+          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
+            CIE Matrix • Ranks • Locked Correction Flow • Private PYQs
+          </div>
+          <h1 className="text-2xl font-display font-bold mt-1">Marks, Assessments & Course Resources</h1>
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => downloadBlob("/marks/template", "marks_template.csv")} className="ff-btn ff-btn-outline !text-xs">
+            Marks CSV Template
+          </button>
         </div>
       </div>
 
-      {err && <div className="card bg-red-50 border-red-200 text-red-700 text-sm font-medium py-2.5 px-4">{err}</div>}
-      {msg && <div className="card bg-emerald-50 border-emerald-200 text-emerald-800 text-sm font-medium py-2.5 px-4">{msg}</div>}
+      {/* 3D CIE Stage */}
+      <div className="ff-card p-4">
+        <div className="flex justify-between text-xs font-semibold text-[var(--muted)] mb-1">
+          <span>Course CIE % Standing vs 40% Passing Plane</span>
+          <span>Class Avg: {matrix.class_average !== null ? `${matrix.class_average}%` : "N/A"}</span>
+        </div>
+        <ThreeDataPrism mode="bars" items={cieBars} threshold={40} height={175} />
+      </div>
 
-      {/* Top 2-Column Split: Record Assessment Marks VS Bulk Upload */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        {/* Left 2 Cols: Assessment Input & Entry Table */}
-        <div className="lg:col-span-2 card flex flex-col gap-4">
-          <div className="flex items-center justify-between pb-2 border-b border-border">
-            <h2 className="font-bold text-sm text-text">Record Assessment Marks</h2>
-            <span className="text-xs text-text-3 font-medium">{students.length} students enrolled</span>
-          </div>
+      {err && <div className="p-3 rounded-xl bg-[var(--crimson-soft)] text-[var(--crimson)] text-xs font-medium">{err}</div>}
+      {msg && <div className="p-3 rounded-xl bg-[var(--emerald-soft)] text-[var(--emerald)] text-xs font-medium">{msg}</div>}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-lg bg-surface-2 border border-border">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-text-2 mb-1">
-                Assessment Name
-              </label>
-              <input
-                className="inp"
-                placeholder="e.g. Test 1, Quiz 2"
-                value={assessment}
-                onChange={e => setAssessment(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-text-2 mb-1">
-                Max Marks
-              </label>
-              <input
-                type="number"
-                min="1"
-                step="any"
-                className="inp"
-                placeholder="25"
-                value={maxMarks}
-                onChange={e => setMaxMarks(e.target.value)}
-              />
-            </div>
-            <div className="flex items-end">
-              <button
-                type="button"
-                onClick={handleSave}
-                disabled={saving || students.length === 0}
-                className="btn w-full justify-center"
-              >
-                {saving ? <><span className="spinner" /> Saving…</> : '💾 Save Marks'}
-              </button>
-            </div>
-          </div>
+      <div className="flex flex-wrap gap-2 text-xs font-semibold">
+        {[
+          { id: "matrix", label: "1. CIE Matrix, Locks & Batch Entry" },
+          { id: "import_drafts", label: "2. Draft Assessments (Blank != Zero)" },
+          { id: "resources", label: "3. Notes, Slides & PYQs" },
+        ].map((t) => (
+          <button key={t.id} type="button" onClick={() => setTab(t.id)} className={`ff-btn ${tab === t.id ? "ff-btn-primary" : "ff-btn-outline"} !py-2 !text-xs`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-          {students.length === 0 ? (
-            <div className="empty-state py-10">
-              <div className="text-3xl mb-1">📝</div>
-              <div className="font-semibold text-text">No students enrolled yet</div>
+      {/* TAB 1: Course Marks Matrix + Lock + Pre/Post Lock Edits + Spreadsheet */}
+      {tab === "matrix" && (
+        <div className="space-y-5">
+          <div className="ff-card overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display font-bold text-base">Course Marks Matrix</h2>
+              <div className="flex flex-wrap gap-1.5">
+                {matrix.assessments.map((an) => (
+                  <button key={an} type="button" onClick={() => handleLockAssessment(an)} className="ff-btn ff-btn-outline !py-1 !px-2.5 !text-[11px]">
+                    Lock {an}
+                  </button>
+                ))}
+              </div>
             </div>
-          ) : (
-            <div className="tbl-wrap max-h-96 overflow-y-auto">
-              <table className="tbl">
+            <div className="overflow-x-auto">
+              <table className="ff-table text-xs">
                 <thead>
                   <tr>
                     <th>USN</th>
-                    <th>Student Name</th>
-                    <th className="w-28">Score</th>
-                    <th className="text-center w-20">Absent (AB)</th>
+                    <th>Student</th>
+                    {matrix.assessments.map((an) => <th key={an}>{an}</th>)}
+                    <th>CIE %</th>
+                    <th>Rank</th>
+                    <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {students.map(s => {
-                    const ent = entries[s.student_id] || { score: '', absent: false }
-                    return (
-                      <tr key={s.student_id}>
-                        <td className="font-mono text-xs font-semibold text-text">{s.usn}</td>
-                        <td className="font-medium text-text">{s.name}</td>
-                        <td>
-                          <input
-                            type="number"
-                            min="0"
-                            max={maxMarks}
-                            step="any"
-                            disabled={ent.absent}
-                            placeholder={ent.absent ? 'AB' : '0'}
-                            className="inp py-1 px-2 text-xs font-semibold w-24 disabled:opacity-40 disabled:bg-surface-2"
-                            value={ent.score}
-                            onChange={e => {
-                              const val = e.target.value
-                              setEntries(prev => ({
-                                ...prev,
-                                [s.student_id]: { ...prev[s.student_id], score: val, absent: false }
-                              }))
-                            }}
-                          />
+                  {matrix.rows.map((r) => (
+                    <tr key={r.student_id}>
+                      <td className="font-mono font-semibold">{r.usn}</td>
+                      <td>{r.name}</td>
+                      {matrix.assessments.map((an) => (
+                        <td key={an}>
+                          {r.mark_ids?.[an] ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditCell({
+                                  markId: r.mark_ids[an],
+                                  usn: r.usn,
+                                  assessment: an,
+                                  value: "",
+                                  reason: "",
+                                  locked: Boolean(r.locked?.[an]),
+                                })
+                              }
+                              className="underline decoration-dotted hover:text-[var(--accent)]"
+                              title={r.locked?.[an] ? "Locked — submit HOD Correction Request" : "Edit mark before lock"}
+                            >
+                              {r.cells?.[an] || "—"} {r.locked?.[an] ? "(Locked)" : ""}
+                            </button>
+                          ) : (
+                            "—"
+                          )}
                         </td>
-                        <td className="text-center">
-                          <input
-                            type="checkbox"
-                            checked={!!ent.absent}
-                            onChange={e => {
-                              const isAb = e.target.checked
-                              setEntries(prev => ({
-                                ...prev,
-                                [s.student_id]: { ...prev[s.student_id], absent: isAb, score: isAb ? '' : prev[s.student_id]?.score }
-                              }))
-                            }}
-                            className="w-4 h-4 cursor-pointer accent-accent"
-                          />
-                        </td>
+                      ))}
+                      <td className="font-semibold tabular-nums">{r.cie_pct !== null ? `${r.cie_pct}%` : "—"}</td>
+                      <td className="font-mono">#{r.rank || "—"}</td>
+                      <td>{r.low_cie ? <span className="ff-badge ff-badge-red">Low CIE</span> : <span className="ff-badge ff-badge-green">OK</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {editCell && (
+            <form onSubmit={submitCellChange} className="ff-card p-4 border-[var(--accent)]/40 bg-[var(--accent-soft)] space-y-2 text-xs">
+              <div className="font-bold">
+                {editCell.locked ? "Submit HOD Correction Request" : "Edit Unlocked Mark"} — {editCell.usn} ({editCell.assessment})
+              </div>
+              <div className="grid sm:grid-cols-3 gap-2">
+                <input required value={editCell.value} onChange={(e) => setEditCell({ ...editCell, value: e.target.value })} placeholder={editCell.locked ? "Requested marks" : "Score or AB"} className="ff-input" />
+                <input required value={editCell.reason} onChange={(e) => setEditCell({ ...editCell, reason: e.target.value })} placeholder="Mandatory reason (e.g., Re-totaling)" className="ff-input sm:col-span-2" />
+              </div>
+              <div className="flex gap-2">
+                <button type="submit" className="ff-btn ff-btn-primary !py-1 !text-xs">Submit</button>
+                <button type="button" onClick={() => setEditCell(null)} className="ff-btn ff-btn-outline !py-1 !text-xs">Cancel</button>
+              </div>
+            </form>
+          )}
+
+          {/* Quick Batch Entry + CSV Preview */}
+          <div className="grid lg:grid-cols-2 gap-5 text-xs">
+            <form onSubmit={handleSaveBatch} className="ff-card p-5 space-y-3">
+              <h2 className="font-display font-bold text-base">Quick Batch Score Entry</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <input required value={batchAssName} onChange={(e) => setBatchAssName(e.target.value)} placeholder="Assessment Name" className="ff-input" />
+                <input required type="number" min={1} value={batchMax} onChange={(e) => setBatchMax(e.target.value)} placeholder="Max Marks" className="ff-input" />
+              </div>
+              <div className="max-h-40 overflow-y-auto space-y-1.5">
+                {matrix.rows.slice(0, 12).map((r) => (
+                  <div key={r.student_id} className="flex items-center justify-between gap-2">
+                    <span className="font-mono">{r.usn} — {r.name}</span>
+                    <input
+                      value={batchScores[r.student_id] || ""}
+                      onChange={(e) => setBatchScores({ ...batchScores, [r.student_id]: e.target.value })}
+                      placeholder="Score / AB"
+                      className="ff-input !w-24 !py-1"
+                    />
+                  </div>
+                ))}
+              </div>
+              <button type="submit" className="ff-btn ff-btn-primary">Save Batch Marks</button>
+            </form>
+
+            <div className="ff-card p-5 space-y-3">
+              <h2 className="font-display font-bold text-base">Marks Audit Trail</h2>
+              <div className="max-h-52 overflow-y-auto">
+                <table className="ff-table text-xs">
+                  <thead><tr><th>USN</th><th>Assessment</th><th>Old → New</th><th>Original</th><th>Approved By</th></tr></thead>
+                  <tbody>
+                    {markAudit.map((l) => (
+                      <tr key={l.log_id}>
+                        <td className="font-mono">{l.usn}</td>
+                        <td>{l.assessment_name}</td>
+                        <td>{l.old_marks ?? "AB"} → <strong>{l.new_marks ?? "AB"}</strong></td>
+                        <td>{l.original_marks ?? "—"}</td>
+                        <td>{l.approved_by || l.editor_name}</td>
                       </tr>
-                    )
-                  })}
+                    ))}
+                    {markAudit.length === 0 && <tr><td colSpan={5} className="text-center text-[var(--muted)] py-6">No mark edits logged yet.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: Phase 3 Draft Assessments (Blank != Zero) */}
+      {tab === "import_drafts" && (
+        <div className="ff-card p-5 space-y-4 text-xs">
+          <h2 className="font-display font-bold text-base">Draft-First Assessments & Bulk Token Parser</h2>
+          {assessments.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {assessments.map((a) => (
+                <button
+                  key={a.assessment_id}
+                  type="button"
+                  onClick={() => { setAssessment(a); setPreview(null); }}
+                  className={`px-2.5 py-1 rounded-lg border ${assessment?.assessment_id === a.assessment_id ? "bg-[var(--accent-soft)] border-[var(--accent)] font-bold" : "bg-[var(--bg-subtle)] border-[var(--border)]"}`}
+                >
+                  {a.title} ({a.is_published ? "Published" : "Draft"})
+                </button>
+              ))}
+            </div>
+          )}
+          <form onSubmit={handleCreateAssessment} className="grid sm:grid-cols-4 gap-2">
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" className="ff-input" required />
+            <input type="number" min={1} value={maxMarks} onChange={(e) => setMaxMarks(e.target.value)} placeholder="Max Marks" className="ff-input" required />
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="ff-input" required />
+            <button type="submit" className="ff-btn ff-btn-outline">Create Draft Assessment</button>
+          </form>
+          <textarea rows={4} value={rawMarks} onChange={(e) => setRawMarks(e.target.value)} className="ff-textarea font-mono" />
+          <div className="flex gap-2">
+            <button type="button" onClick={handlePreviewMarks} className="ff-btn ff-btn-primary">Preview Marks</button>
+            <button type="button" disabled={!preview?.can_commit} onClick={handleCommitMarks} className="ff-btn ff-btn-emerald">Commit Marks</button>
+            {assessment && !assessment.is_published && <button type="button" onClick={handlePublish} className="ff-btn ff-btn-outline">Publish to Students</button>}
+          </div>
+          {preview && (
+            <div className="max-h-40 overflow-y-auto border border-[var(--border)] rounded-lg">
+              <table className="ff-table text-xs">
+                <thead><tr><th>USN</th><th>Status</th><th>Score</th></tr></thead>
+                <tbody>
+                  {preview.rows.map((r, i) => (
+                    <tr key={i}><td className="font-mono">{r.usn}</td><td>{r.status}</td><td>{r.score === null ? "—" : r.score}</td></tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           )}
         </div>
+      )}
 
-        {/* Right Col: Dedicated Bulk Upload Card */}
-        <div className="card flex flex-col gap-3">
-          <div className="flex items-center justify-between pb-2 border-b border-border">
-            <h3 className="font-bold text-sm text-text">Bulk Marks Upload</h3>
-            <button
-              type="button"
-              onClick={() => getTemplate('marks')}
-              className="text-xs text-accent font-semibold hover:underline"
-            >
-              ↓ CSV Template
-            </button>
+      {/* TAB 3: Private Resources & PYQs */}
+      {tab === "resources" && (
+        <div className="grid lg:grid-cols-2 gap-5 text-xs">
+          <form onSubmit={handleUploadResource} className="ff-card p-5 space-y-3">
+            <h2 className="font-display font-bold text-base">Upload Notes / Question Paper</h2>
+            <input value={resTitle} onChange={(e) => setResTitle(e.target.value)} placeholder="Title" className="ff-input" required />
+            <div className="grid grid-cols-2 gap-2">
+              <select value={resType} onChange={(e) => setResType(e.target.value)} className="ff-select">
+                <option value="notes">Notes</option>
+                <option value="slides">Slides</option>
+                <option value="question_paper">Question Paper (PYQ)</option>
+                <option value="syllabus">Syllabus</option>
+              </select>
+              {resType === "question_paper" && (
+                <input type="number" min={2000} max={2030} value={examYear} onChange={(e) => setExamYear(e.target.value)} className="ff-input" required />
+              )}
+            </div>
+            <input type="file" accept=".pdf,.txt,.md,.csv" onChange={(e) => setResFile(e.target.files?.[0] || null)} className="block w-full" required />
+            <button type="submit" className="ff-btn ff-btn-primary">Upload Resource</button>
+          </form>
+
+          <div className="ff-card p-5 space-y-2">
+            <h2 className="font-display font-bold text-base">Published Course Resources ({resources.length})</h2>
+            {resources.map((r) => (
+              <div key={r.resource_id} className="p-2.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border)] flex justify-between items-center">
+                <div>
+                  <div className="font-semibold">{r.title}</div>
+                  <div className="text-[var(--muted)]">{r.subject_code} • Sem {r.semester} • {r.resource_type}</div>
+                </div>
+                <button type="button" onClick={() => downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}.pdf`)} className="ff-btn ff-btn-outline !py-1 !px-2">Download</button>
+              </div>
+            ))}
           </div>
-
-          <p className="text-xs text-text-2 leading-relaxed">
-            Columns: <code className="bg-surface-2 px-1 py-0.5 rounded text-[0.7rem]">usn, assessment, max_marks, marks</code>
-            <br />
-            (Use <b className="text-text">AB</b> for absent students).
-          </p>
-
-          <label className="border-2 border-dashed border-border-2 rounded-lg p-5 flex flex-col items-center justify-center gap-1.5 cursor-pointer hover:border-accent hover:bg-surface-2 transition-all text-center">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-text-3">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="17 8 12 3 7 8" />
-              <line x1="12" y1="3" x2="12" y2="15" />
-            </svg>
-            <span className="text-xs font-semibold text-accent">
-              {uploading ? 'Importing Marks…' : 'Upload Marks Sheet'}
-            </span>
-            <span className="text-[0.68rem] text-text-3">CSV or XLSX format</span>
-            <input
-              type="file"
-              accept=".csv,.xlsx"
-              className="hidden"
-              disabled={uploading}
-              onChange={handleUpload}
-            />
-          </label>
         </div>
-      </div>
-
-      {/* Bottom Section: Existing Marks Matrix Across All Assessments with Progress Bars */}
-      <div className="card flex flex-col gap-4">
-        <div className="flex items-center justify-between pb-2 border-b border-border">
-          <div>
-            <h3 className="font-bold text-sm text-text">Course Marks Matrix & CIE Overview</h3>
-            <p className="text-xs text-text-2 mt-0.5">Aggregated assessment scores and continuous internal evaluation (CIE)</p>
-          </div>
-          <span className="badge badge-safe font-mono">{marksTable.assessments?.length || 0} Assessments</span>
-        </div>
-
-        {(!marksTable.rows || marksTable.rows.length === 0) ? (
-          <div className="empty-state py-8">
-            <div className="text-sm font-semibold text-text">No recorded assessments yet.</div>
-            <p className="text-xs text-text-3 mt-1">Scores entered above will automatically populate this performance matrix.</p>
-          </div>
-        ) : (
-          <div className="tbl-wrap">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>USN</th>
-                  <th>Student Name</th>
-                  {marksTable.assessments.map(a => (
-                    <th key={a} className="text-center">{a}</th>
-                  ))}
-                  <th className="text-center w-36">CIE %</th>
-                </tr>
-              </thead>
-              <tbody>
-                {marksTable.rows.map(r => {
-                  const cie = r.cie_pct != null ? r.cie_pct : null
-                  const cieColor = cie == null ? 'bg-border-2' : cie < 40 ? 'bg-red-500' : 'bg-emerald-600'
-                  return (
-                    <tr key={r.student_id}>
-                      <td className="font-mono text-xs font-semibold text-text">{r.usn}</td>
-                      <td className="font-medium text-text">{r.name}</td>
-                      {marksTable.assessments.map(a => {
-                        const markId = r.mark_ids?.[a]
-                        const isLocked = r.locked?.[a]
-                        return (
-                          <td key={a} className="text-center font-mono text-xs">
-                            <button
-                              type="button"
-                              title={markId ? (isLocked ? 'Locked — click to request correction' : 'Click to edit mark') : 'No mark yet'}
-                              disabled={!markId}
-                              onClick={async () => {
-                                if (!markId) return
-                                const val = window.prompt(`Enter new marks for ${r.name} (${a})${isLocked ? ' [LOCKED - Correction Request]' : ''}:`, r.cells[a]?.split('/')[0] || '')
-                                if (val === null) return
-                                const reason = window.prompt('Reason for change:', 'Marks correction')
-                                if (!reason) return
-                                try {
-                                  const num = parseFloat(val)
-                                  if (Number.isNaN(num)) return alert('Enter a valid number')
-                                  if (isLocked) {
-                                    await requestMarkCorrection(markId, { requested_marks: num, reason })
-                                    setMsg(`✓ Correction request submitted for ${r.name} (${a})`)
-                                  } else {
-                                    await editMark(markId, { marks_obtained: num, is_absent: false, reason })
-                                    setMsg(`✓ Updated ${r.name} (${a}) to ${num}`)
-                                  }
-                                  await loadData()
-                                } catch (ex) {
-                                  setErr(ex.message)
-                                }
-                              }}
-                              className="px-2 py-1 rounded hover:bg-surface-2 transition-colors cursor-pointer disabled:cursor-default"
-                            >
-                              {r.cells[a] === 'AB' ? (
-                                <span className="badge badge-critical text-[0.65rem]">AB</span>
-                              ) : r.cells[a] != null ? (
-                                <span className="font-semibold text-text underline decoration-dotted underline-offset-2">{r.cells[a]} {isLocked ? '🔒' : '✎'}</span>
-                              ) : (
-                                <span className="text-text-3">—</span>
-                              )}
-                            </button>
-                          </td>
-                        )
-                      })}
-                      <td>
-                        {cie != null ? (
-                          <div className="flex flex-col gap-1 items-center">
-                            <span className={`text-xs font-bold ${cie < 40 ? 'text-red-600' : 'text-emerald-700'}`}>
-                              {cie.toFixed(1)}%
-                            </span>
-                            <div className="w-24 h-1.5 rounded-full bg-border overflow-hidden">
-                              <div className={`h-full ${cieColor}`} style={{ width: `${Math.min(100, cie)}%` }} />
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-text-3 text-center block">No Scored Tests</span>
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      )}
     </div>
-  )
+  );
 }

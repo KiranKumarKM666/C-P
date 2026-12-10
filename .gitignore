@@ -2,6 +2,7 @@
 *.db
 *.sqlite
 *.sqlite3
+private_uploads/
 __pycache__/
 *.py[cod]
 *$py.class

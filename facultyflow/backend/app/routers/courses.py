@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_course_for_user, hash_password, require_role
 from ..database import get_db
-from ..models import Advisory, Attendance, Course, Mark, Student, User
+from ..models import Advisory, Attendance, Course, CourseOffering, Mark, Student, User
 from ..schemas import CourseCreate, StudentCreate
 from ..services import uploads
 from ..services.analytics import course_summary, detect_deficits, strip_internal
@@ -38,7 +38,18 @@ def create_course(body: CourseCreate, db: Session = Depends(get_db),
     c = Course(course_name=body.course_name.strip(), course_code=body.course_code.strip(),
                semester=body.semester, faculty_id=body.faculty_id)
     db.add(c)
+    db.flush()
+    db.add(CourseOffering(
+        course_id=c.course_id, department="CSE", term="2026-Odd", section="A",
+        faculty_id=c.faculty_id, policy_version="v1.0", lab_attendance_rule="single_session",
+    ))
     db.commit()
+    return course_dict(c, db)
+
+
+@router.get("/courses/{course_id}")
+def get_course(course_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+    c = get_course_for_user(db, user, course_id)
     return course_dict(c, db)
 
 
@@ -127,11 +138,35 @@ def deficits(course_id: int, db: Session = Depends(get_db),
     return detect_deficits(db, course_id)
 
 
+@router.get("/deficits")
+def deficits_query(course_id: int, db: Session = Depends(get_db),
+                   user: User = Depends(require_role(*STAFF))):
+    get_course_for_user(db, user, course_id)
+    return detect_deficits(db, course_id)
+
+
 @router.get("/dashboard")
-def dashboard(limit: int = Query(default=200, ge=1, le=200),
+def dashboard(course_id: int | None = None,
+              limit: int = Query(default=200, ge=1, le=200),
               offset: int = Query(default=0, ge=0),
               db: Session = Depends(get_db),
               user: User = Depends(require_role(*STAFF))):
+    if course_id is not None:
+        get_course_for_user(db, user, course_id)
+        rows = strip_internal(course_summary(db, course_id))
+        att_vals = [r["attendance_pct"] for r in rows if r["attendance_pct"] is not None]
+        cie_vals = [r["cie_pct"] for r in rows if r["cie_pct"] is not None]
+        return {
+            "kpis": {
+                "total_students": len(rows),
+                "safe": sum(r["attendance_status"] == "Safe" for r in rows),
+                "advisory": sum(r["attendance_status"] == "Advisory" for r in rows),
+                "critical": sum(r["attendance_status"] == "Critical" for r in rows),
+                "avg_attendance": round(sum(att_vals) / len(att_vals), 1) if att_vals else 0.0,
+                "avg_cie": round(sum(cie_vals) / len(cie_vals), 1) if cie_vals else 0.0,
+            },
+            "students": rows,
+        }
     q = db.query(Course)
     if user.role == "faculty":
         q = q.filter(Course.faculty_id == user.user_id)

@@ -14,6 +14,7 @@ STATUS_MAP = {
     "absent": "Absent", "a": "Absent",
     "late": "Late", "l": "Late",
     "on duty": "On Duty", "od": "On Duty", "on_duty": "On Duty",
+    "excused": "Excused", "e": "Excused",
 }
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_UPLOAD_ROWS = 5000
@@ -150,7 +151,7 @@ def preview_attendance(db: Session, course: Course, df: pd.DataFrame):
         elif d.date() > today:
             errors.append({"row": n, "usn": usn, "error": "Date cannot be in the future"})
         elif status is None:
-            errors.append({"row": n, "usn": usn, "error": "Status must be Present, Absent, Late, or On Duty"})
+            errors.append({"row": n, "usn": usn, "error": "Status must be Present, Absent, Late, On Duty, or Excused"})
         elif (usn, d.date(), period) in seen:
             duplicate_count += 1
             errors.append({"row": n, "usn": usn, "error": f"Duplicate entry for {usn} on {d.date()} period {period}"})
@@ -349,7 +350,7 @@ def preview_attendance(db: Session, course: Course, df: pd.DataFrame):
         elif d.date() > today:
             errors.append({"row": n, "usn": usn, "error": "Date cannot be in the future"})
         elif status is None:
-            errors.append({"row": n, "usn": usn, "error": "Status must be Present, Absent, Late, or On Duty"})
+            errors.append({"row": n, "usn": usn, "error": "Status must be Present, Absent, Late, On Duty, or Excused"})
         elif (usn, d.date(), period) in seen:
             duplicate_count += 1
             errors.append({"row": n, "usn": usn, "error": f"Duplicate entry for {usn} on {d.date()} period {period}"})

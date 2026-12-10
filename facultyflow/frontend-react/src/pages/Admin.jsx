@@ -1,271 +1,362 @@
-import { useState, useEffect } from 'react'
-import {
-  getUsers, createUser, updateUser, deleteUser, getSettings, updateSettings,
-  getCourses, createCourse, getPasswordRequests, resolvePasswordRequest
-} from '../api.js'
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { useCourse } from "../context/CourseContext";
 
-function Section({ title, children }) {
-  return (
-    <div className="card flex flex-col gap-4">
-      <h2 className="font-bold text-base" style={{ color: 'var(--text)' }}>{title}</h2>
-      {children}
-    </div>
-  )
-}
+const QUEUES = [
+  { id: "enrollment_and_account", label: "Enrollment & Accounts" },
+  { id: "corrections", label: "Corrections" },
+  { id: "complaints", label: "Complaints" },
+  { id: "schedule_and_delegations", label: "Schedule & Delegations" },
+  { id: "messaging_alerts", label: "Messaging Alerts" },
+];
 
 export default function Admin() {
-  // Settings
-  const [settings, setSettings] = useState(null)
-  const [savingSettings, setSavingSettings] = useState(false)
-  const [settingsMsg, setSettingsMsg] = useState('')
+  const { offerings, refreshCourses } = useCourse();
+  const [section, setSection] = useState("inbox"); // inbox | management
+  const [inbox, setInbox] = useState(null);
+  const [activeQueue, setActiveQueue] = useState("enrollment_and_account");
+  const [complaints, setComplaints] = useState([]);
+  const [replyText, setReplyText] = useState({});
+  const [policies, setPolicies] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [settings, setSettings] = useState({ attendance_critical: 75, attendance_advisory: 85, cie_low: 40, cie_drop: 20 });
 
-  // Users
-  const [users, setUsers] = useState([])
-  const [userForm, setUserForm] = useState({ name: '', email: '', password: '', role: 'faculty' })
-  const [addingUser, setAddingUser] = useState(false)
-  const [userMsg, setUserMsg] = useState('')
+  // Forms: New User, New Course, Delegation
+  const [uName, setUName] = useState("");
+  const [uEmail, setUEmail] = useState("");
+  const [uRole, setURole] = useState("faculty");
+  const [uPass, setUPass] = useState("faculty123");
+  const [cName, setCName] = useState("");
+  const [cCode, setCCode] = useState("");
+  const [cSem, setCSem] = useState(3);
+  const [cFac, setCFac] = useState("");
 
-  // Courses
-  const [courses, setCourses] = useState([])
-  const [courseForm, setCourseForm] = useState({ course_name: '', course_code: '', semester: '', faculty_id: '' })
-  const [addingCourse, setAddingCourse] = useState(false)
-  const [courseMsg, setCourseMsg] = useState('')
+  const [newTokenNotice, setNewTokenNotice] = useState("");
+  const [delFacultyId, setDelFacultyId] = useState("");
+  const [delOfferingId, setDelOfferingId] = useState("");
+  const [delReason, setDelReason] = useState("");
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
 
-  const [err, setErr] = useState('')
-  const [resetRequests, setResetRequests] = useState([])
-  const [editingUser, setEditingUser] = useState(null)
+  const loadAll = async () => {
+    try {
+      const [ib, cmps, pols, us, st] = await Promise.all([
+        api("/hod/inbox"),
+        api("/complaints").catch(() => []),
+        api("/policies").catch(() => []),
+        api("/users").catch(() => []),
+        api("/settings").catch(() => null),
+      ]);
+      setInbox(ib?.queues || {});
+      setComplaints(cmps || []);
+      setPolicies(pols || []);
+      setUsers(us || []);
+      if (st) setSettings(st);
+      const facs = (us || []).filter((u) => u.role === "faculty");
+      if (facs.length) {
+        if (!delFacultyId) setDelFacultyId(String(facs[0].user_id));
+        if (!cFac) setCFac(String(facs[0].user_id));
+      }
+      if (offerings.length && !delOfferingId) setDelOfferingId(String(offerings[0].offering_id));
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
 
   useEffect(() => {
-    Promise.all([getSettings(), getUsers(), getCourses()])
-      .then(async ([s, u, c]) => {
-        setSettings(s); setUsers(u); setCourses(c)
-        try { setResetRequests(await getPasswordRequests()) } catch { setResetRequests([]) }
-      })
-      .catch(ex => setErr(ex.message))
-  }, [])
+    loadAll();
+  }, [offerings.length]);
 
-  const saveSettings = async e => {
-    e.preventDefault(); setSavingSettings(true); setSettingsMsg(''); setErr('')
+  const decideEnrollment = async (reqId, decision) => {
+    setErr("");
+    setNewTokenNotice("");
     try {
-      await updateSettings(settings)
-      setSettingsMsg('Thresholds updated!')
-    } catch (ex) { setErr(ex.message) }
-    finally { setSavingSettings(false) }
-  }
+      const res = await api(`/enrollment-requests/${reqId}/decision`, { method: "POST", body: { decision } });
+      if (res.activation_token) setNewTokenNotice(`Generated single-use 24h invite token: ${res.activation_token}`);
+      setMsg(`Enrollment request #${reqId} ${res.status}.`);
+      loadAll();
+    } catch (e) { setErr(e.message); }
+  };
 
-  const addUser = async e => {
-    e.preventDefault(); setAddingUser(true); setUserMsg(''); setErr('')
+  const decideAttCorrection = async (reqId, decision) => {
+    setErr("");
     try {
-      await createUser(userForm)
-      const updated = await getUsers(); setUsers(updated)
-      setUserForm({ name: '', email: '', password: '', role: 'faculty' })
-      setUserMsg('User created!')
-    } catch (ex) { setErr(ex.message) }
-    finally { setAddingUser(false) }
-  }
+      const res = await api(`/correction-requests/${reqId}/decision`, { method: "POST", body: { decision, note: `HOD ${decision}` } });
+      setMsg(`Attendance correction #${reqId} ${res.status}.`);
+      loadAll();
+    } catch (e) { setErr(e.message); }
+  };
 
-  const addCourse = async e => {
-    e.preventDefault(); setAddingCourse(true); setCourseMsg(''); setErr('')
+  const decideMarkCorrection = async (reqId, action) => {
+    setErr("");
     try {
-      await createCourse({ ...courseForm, faculty_id: parseInt(courseForm.faculty_id) })
-      const updated = await getCourses(); setCourses(updated)
-      setCourseForm({ course_name: '', course_code: '', semester: '', faculty_id: '' })
-      setCourseMsg('Course created!')
-    } catch (ex) { setErr(ex.message) }
-    finally { setAddingCourse(false) }
-  }
+      const res = await api(`/correction-requests/${reqId}/review`, { method: "POST", body: { action, review_note: `HOD ${action}` } });
+      setMsg(`Mark correction #${reqId} ${res.status}.`);
+      loadAll();
+    } catch (e) { setErr(e.message); }
+  };
 
-  const facultyUsers = users.filter(u => u.role === 'faculty' || u.role === 'admin')
+  const resolvePwReset = async (reqId) => {
+    setErr("");
+    try {
+      await api(`/auth/password-requests/${reqId}/resolve`, { method: "POST", body: { new_password: "student123" } });
+      setMsg(`Password reset #${reqId} resolved.`);
+      loadAll();
+    } catch (e) { setErr(e.message); }
+  };
+
+  const revokeDelegation = async (delId) => {
+    setErr("");
+    try {
+      await api(`/delegations/${delId}/revoke`, { method: "POST" });
+      setMsg(`Delegation #${delId} revoked.`);
+      loadAll();
+    } catch (e) { setErr(e.message); }
+  };
+
+  const approveMessageDraft = async (campId) => {
+    setErr("");
+    try {
+      const res = await api(`/messages/drafts/${campId}/approve-send`, { method: "POST" });
+      setMsg(`Campaign #${campId} sent in "${res.mode}" mode.`);
+      loadAll();
+    } catch (e) { setErr(e.message); }
+  };
+
+  const handleReplyComplaint = async (cid) => {
+    const body = (replyText[cid] || "").trim();
+    if (!body) return;
+    setErr("");
+    try {
+      await api(`/complaints/${cid}/replies`, { method: "POST", body: { body } });
+      setReplyText({ ...replyText, [cid]: "" });
+      setMsg(`Reply posted to complaint #${cid}.`);
+      loadAll();
+    } catch (e) { setErr(e.message); }
+  };
+
+  const handleGrantDelegation = async (e) => {
+    e.preventDefault();
+    setErr("");
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+      await api("/delegations", {
+        method: "POST",
+        body: { faculty_id: Number(delFacultyId), offering_id: Number(delOfferingId), date_from: today, date_to: today, hours: 24, reason: delReason },
+      });
+      setDelReason("");
+      setMsg("Granted 24-hour scoped delegation.");
+      loadAll();
+    } catch (e2) { setErr(e2.message); }
+  };
+
+  const saveSettings = async (e) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      await api("/settings", { method: "PUT", body: {
+        attendance_critical: Number(settings.attendance_critical),
+        attendance_advisory: Number(settings.attendance_advisory),
+        cie_low: Number(settings.cie_low),
+        cie_drop: Number(settings.cie_drop),
+      } });
+      setMsg("Updated department risk thresholds.");
+    } catch (e2) { setErr(e2.message); }
+  };
+
+  const createUser = async (e) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      await api("/users", { method: "POST", body: { name: uName, email: uEmail, role: uRole, password: uPass } });
+      setUName("");
+      setUEmail("");
+      setMsg("User account created.");
+      loadAll();
+    } catch (e2) { setErr(e2.message); }
+  };
+
+  const createCourse = async (e) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      await api("/courses", { method: "POST", body: { course_name: cName, course_code: cCode, semester: Number(cSem), faculty_id: Number(cFac) } });
+      setCName("");
+      setCCode("");
+      setMsg("Created course + default offering cleanly.");
+      await refreshCourses();
+      loadAll();
+    } catch (e2) { setErr(e2.message); }
+  };
+
+  const faculties = users.filter((u) => u.role === "faculty" || u.role === "admin");
+  const currentItems = inbox?.[activeQueue]?.items || [];
 
   return (
-    <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-bold" style={{ color: 'var(--text)' }}>Admin Panel</h1>
-      {err && <div className="card" style={{ color: 'var(--red)', background: 'var(--red-light)' }}>{err}</div>}
-
-      {/* Thresholds */}
-      {settings && (
-        <Section title="⚙️ Thresholds">
-          <form onSubmit={saveSettings} className="grid sm:grid-cols-2 gap-4">
-            {[
-              { key: 'attendance_critical', label: 'Critical Attendance %', help: 'Default 75' },
-              { key: 'attendance_advisory', label: 'Advisory Attendance %', help: 'Default 85' },
-              { key: 'cie_low',             label: 'Low CIE %',             help: 'Default 40' },
-              { key: 'cie_drop',            label: 'Sudden Drop (pts)',      help: 'Default 20' },
-            ].map(f => (
-              <div key={f.key}>
-                <label className="block text-xs font-semibold uppercase tracking-wider mb-1"
-                       style={{ color: 'var(--text3)' }}>{f.label}</label>
-                <input
-                  type="number"
-                  className="inp"
-                  value={settings[f.key] ?? ''}
-                  onChange={e => setSettings(s => ({ ...s, [f.key]: parseFloat(e.target.value) }))}
-                />
-                <span className="text-xs" style={{ color: 'var(--text3)' }}>{f.help}</span>
-              </div>
-            ))}
-            <div className="sm:col-span-2 flex items-center gap-3">
-              <button type="submit" disabled={savingSettings} className="btn">
-                {savingSettings ? <span className="spinner" /> : 'Save Thresholds'}
-              </button>
-              {settingsMsg && <span className="text-sm" style={{ color: 'var(--accent)' }}>{settingsMsg}</span>}
-            </div>
-          </form>
-        </Section>
-      )}
-
-      {/* Create User */}
-      <Section title="👤 Create User">
-        <form onSubmit={addUser} className="grid sm:grid-cols-2 gap-3">
-          <input className="inp" placeholder="Full name" value={userForm.name}
-                 onChange={e => setUserForm(f => ({ ...f, name: e.target.value }))} required />
-          <input className="inp" type="email" placeholder="Email" value={userForm.email}
-                 onChange={e => setUserForm(f => ({ ...f, email: e.target.value }))} required />
-          <input className="inp" type="password" placeholder="Password" value={userForm.password}
-                 onChange={e => setUserForm(f => ({ ...f, password: e.target.value }))} required />
-          <select className="inp" value={userForm.role}
-                  onChange={e => setUserForm(f => ({ ...f, role: e.target.value }))}>
-            <option value="faculty">Faculty</option>
-            <option value="admin">Admin / HOD</option>
-            <option value="student">Student</option>
-          </select>
-          <div className="sm:col-span-2 flex items-center gap-3">
-            <button type="submit" disabled={addingUser} className="btn">
-              {addingUser ? <span className="spinner" /> : '+ Create User'}
-            </button>
-            {userMsg && <span className="text-sm" style={{ color: 'var(--accent)' }}>{userMsg}</span>}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
+            HOD 5-Queue Inbox • Courses • Users • Threshold Policy
           </div>
-        </form>
+          <h1 className="text-2xl font-display font-bold mt-1">HOD Governance & Administration</h1>
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setSection("inbox")} className={`ff-btn ${section === "inbox" ? "ff-btn-primary" : "ff-btn-outline"} !py-2 !text-xs`}>
+            5-Queue Action Inbox
+          </button>
+          <button type="button" onClick={() => setSection("management")} className={`ff-btn ${section === "management" ? "ff-btn-primary" : "ff-btn-outline"} !py-2 !text-xs`}>
+            Users, Courses & Thresholds
+          </button>
+        </div>
+      </div>
 
-        <div className="tbl-wrap mt-2">
-          <table className="tbl">
-            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th className="text-right">Actions</th></tr></thead>
-            <tbody>
-              {users.map(u => (
-                <tr key={u.user_id}>
-                  <td className="font-medium">{u.name}</td>
-                  <td style={{ color: 'var(--text2)' }}>{u.email}</td>
-                  <td><span className="badge" style={{
-                    background: u.role === 'admin' ? '#d8f3dc' : u.role === 'student' ? '#fef9c3' : '#e0f2fe',
-                    color: u.role === 'admin' ? '#1b4332' : u.role === 'student' ? '#713f12' : '#0c4a6e',
-                  }}>{u.role}</span></td>
-                  <td className="text-right">
-                    <div className="flex justify-end gap-2">
-                      <button type="button" className="btn-ghost btn-sm" onClick={() => setEditingUser({ ...u, password: '' })}>Edit</button>
-                      <button type="button" className="btn-ghost btn-sm text-red-700" onClick={async () => {
-                        if (!window.confirm(`Delete ${u.name}?`)) return
-                        try {
-                          await deleteUser(u.user_id)
-                          setUsers(await getUsers())
-                        } catch (ex) { setErr(ex.message) }
-                      }}>Delete</button>
+      {err && <div className="p-3 rounded-xl bg-[var(--crimson-soft)] text-[var(--crimson)] text-xs font-medium">{err}</div>}
+      {msg && <div className="p-3 rounded-xl bg-[var(--emerald-soft)] text-[var(--emerald)] text-xs font-medium">{msg}</div>}
+      {newTokenNotice && <div className="p-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] font-mono text-xs font-bold">{newTokenNotice}</div>}
+
+      {section === "inbox" ? (
+        <>
+          <div className="grid sm:grid-cols-5 gap-2.5">
+            {QUEUES.map((q) => {
+              const info = inbox?.[q.id] || { count: 0, oldest_waiting_at: null };
+              const active = activeQueue === q.id;
+              return (
+                <button key={q.id} type="button" onClick={() => setActiveQueue(q.id)} className={`ff-card p-3.5 text-left ${active ? "!border-[var(--accent)] bg-[var(--accent-soft)]" : ""}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold">{q.label}</span>
+                    <span className={`ff-badge ${info.count > 0 ? "ff-badge-yellow" : "ff-badge-neutral"}`}>{info.count}</span>
+                  </div>
+                  <div className="text-[10px] text-[var(--muted)] mt-1 truncate">
+                    {info.oldest_waiting_at ? `Oldest: ${info.oldest_waiting_at.slice(0, 10)}` : "Queue clear"}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2 ff-card p-5 space-y-3">
+              <h2 className="font-display font-bold text-base">{QUEUES.find((q) => q.id === activeQueue)?.label} ({currentItems.length})</h2>
+              {activeQueue === "complaints" ? (
+                <div className="space-y-3">
+                  {complaints.map((c) => (
+                    <div key={c.complaint_id} className="p-3.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)] space-y-2 text-xs">
+                      <div className="flex justify-between">
+                        <span className="font-mono font-bold">{c.reference_code} • {c.category}</span>
+                        <span className="ff-badge ff-badge-blue">{c.status}</span>
+                      </div>
+                      <p>{c.description}</p>
+                      {c.replies?.map((r) => (
+                        <div key={r.reply_id} className="pl-3 border-l-2 border-[var(--accent)]"><strong>{r.sender_role}:</strong> {r.body}</div>
+                      ))}
+                      <div className="flex gap-2">
+                        <input value={replyText[c.complaint_id] || ""} onChange={(e) => setReplyText({ ...replyText, [c.complaint_id]: e.target.value })} placeholder="Reply visible to student..." className="ff-input !py-1 flex-1" />
+                        <button type="button" onClick={() => handleReplyComplaint(c.complaint_id)} className="ff-btn ff-btn-primary !py-1 !px-3">Reply</button>
+                      </div>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-
-      {/* Create Course */}
-      <Section title="📚 Create Course">
-        <form onSubmit={addCourse} className="grid sm:grid-cols-2 gap-3">
-          <input className="inp" placeholder="Course name" value={courseForm.course_name}
-                 onChange={e => setCourseForm(f => ({ ...f, course_name: e.target.value }))} required />
-          <input className="inp" placeholder="Course code (unique)" value={courseForm.course_code}
-                 onChange={e => setCourseForm(f => ({ ...f, course_code: e.target.value }))} required />
-          <input className="inp" placeholder="Semester" value={courseForm.semester}
-                 onChange={e => setCourseForm(f => ({ ...f, semester: e.target.value }))} required />
-          <select className="inp" value={courseForm.faculty_id}
-                  onChange={e => setCourseForm(f => ({ ...f, faculty_id: e.target.value }))} required>
-            <option value="">Assign Faculty</option>
-            {facultyUsers.map(u => <option key={u.user_id} value={u.user_id}>{u.name} ({u.role})</option>)}
-          </select>
-          <div className="sm:col-span-2 flex items-center gap-3">
-            <button type="submit" disabled={addingCourse} className="btn">
-              {addingCourse ? <span className="spinner" /> : '+ Create Course'}
-            </button>
-            {courseMsg && <span className="text-sm" style={{ color: 'var(--accent)' }}>{courseMsg}</span>}
-          </div>
-        </form>
-
-        <div className="tbl-wrap mt-2">
-          <table className="tbl">
-            <thead><tr><th>Course</th><th>Code</th><th>Semester</th></tr></thead>
-            <tbody>
-              {courses.map(c => (
-                <tr key={c.course_id}>
-                  <td className="font-medium">{c.course_name}</td>
-                  <td>{c.course_code}</td>
-                  <td>{c.semester}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-
-      <Section title="🔐 Password Help Requests">
-        {resetRequests.length === 0 ? (
-          <div className="text-sm" style={{ color: 'var(--text3)' }}>No password help requests.</div>
-        ) : (
-          <div className="tbl-wrap">
-            <table className="tbl">
-              <thead><tr><th>Email</th><th>Reason</th><th>Status</th><th className="text-right">Action</th></tr></thead>
-              <tbody>
-                {resetRequests.map(r => (
-                  <tr key={r.request_id}>
-                    <td>{r.email}</td>
-                    <td>{r.reason || 'Not specified'}</td>
-                    <td><span className="badge badge-advisory">{r.status}</span></td>
-                    <td className="text-right">
-                      {r.status === 'Pending' && (
-                        <button type="button" className="btn btn-sm" onClick={async () => {
-                          const password = window.prompt(`Set a temporary password for ${r.email}`)
-                          if (!password) return
-                          try {
-                            await resolvePasswordRequest(r.request_id, { new_password: password })
-                            setResetRequests(await getPasswordRequests())
-                          } catch (ex) { setErr(ex.message) }
-                        }}>Resolve</button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Section>
-
-      {editingUser && (
-        <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setEditingUser(null)}>
-          <form className="modal-box flex flex-col gap-3"
-            onSubmit={async e => {
-              e.preventDefault()
-              try {
-                const body = { name: editingUser.name, email: editingUser.email, role: editingUser.role }
-                if (editingUser.password) body.password = editingUser.password
-                await updateUser(editingUser.user_id, body)
-                setUsers(await getUsers())
-                setEditingUser(null)
-              } catch (ex) { setErr(ex.message); setEditingUser(null) }
-            }}>
-            <h2 className="font-bold text-lg text-text">Edit account</h2>
-            <input className="inp" value={editingUser.name} onChange={e => setEditingUser(v => ({ ...v, name: e.target.value }))} />
-            <input className="inp" type="email" value={editingUser.email} onChange={e => setEditingUser(v => ({ ...v, email: e.target.value }))} />
-            <select className="inp" value={editingUser.role} onChange={e => setEditingUser(v => ({ ...v, role: e.target.value }))}>
-              <option value="faculty">Faculty</option><option value="admin">Admin / HOD</option><option value="student">Student</option>
-            </select>
-            <input className="inp" type="password" value={editingUser.password} onChange={e => setEditingUser(v => ({ ...v, password: e.target.value }))} placeholder="New password (optional)" />
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn-ghost" onClick={() => setEditingUser(null)}>Cancel</button>
-              <button type="submit" className="btn">Save account</button>
+                  ))}
+                  {complaints.length === 0 && <div className="text-xs text-[var(--muted)]">No HOD-scoped complaints open.</div>}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {currentItems.map((it) => (
+                    <div key={`${it.kind}-${it.id}`} className="p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="ff-badge ff-badge-neutral font-mono mr-2">{it.kind}</span>
+                        <span className="font-medium">{it.summary}</span>
+                      </div>
+                      <div className="flex gap-1.5">
+                        {it.kind === "enrollment" && (
+                          <>
+                            <button type="button" onClick={() => decideEnrollment(it.id, "approve")} className="ff-btn ff-btn-emerald !py-1 !px-2.5 !text-xs">Approve</button>
+                            <button type="button" onClick={() => decideEnrollment(it.id, "reject")} className="ff-btn ff-btn-outline !py-1 !px-2.5 !text-xs">Reject</button>
+                          </>
+                        )}
+                        {it.kind === "password_reset" && <button type="button" onClick={() => resolvePwReset(it.id)} className="ff-btn ff-btn-primary !py-1 !px-2.5 !text-xs">Reset Password</button>}
+                        {it.kind === "attendance_correction" && (
+                          <>
+                            <button type="button" onClick={() => decideAttCorrection(it.id, "approve")} className="ff-btn ff-btn-emerald !py-1 !px-2.5 !text-xs">Approve</button>
+                            <button type="button" onClick={() => decideAttCorrection(it.id, "reject")} className="ff-btn ff-btn-outline !py-1 !px-2.5 !text-xs">Reject</button>
+                          </>
+                        )}
+                        {it.kind === "mark_correction" && (
+                          <>
+                            <button type="button" onClick={() => decideMarkCorrection(it.id, "approve")} className="ff-btn ff-btn-emerald !py-1 !px-2.5 !text-xs">Approve</button>
+                            <button type="button" onClick={() => decideMarkCorrection(it.id, "reject")} className="ff-btn ff-btn-outline !py-1 !px-2.5 !text-xs">Reject</button>
+                          </>
+                        )}
+                        {it.kind === "delegation" && <button type="button" onClick={() => revokeDelegation(it.id)} className="ff-btn ff-btn-outline !py-1 !px-2.5 !text-xs">Revoke</button>}
+                        {it.kind === "message_draft" && <button type="button" onClick={() => approveMessageDraft(it.id)} className="ff-btn ff-btn-emerald !py-1 !px-2.5 !text-xs">Approve & Send</button>}
+                      </div>
+                    </div>
+                  ))}
+                  {currentItems.length === 0 && <div className="text-xs text-[var(--muted)] py-6 text-center">Queue clear.</div>}
+                </div>
+              )}
             </div>
+
+            <div className="space-y-5">
+              <form onSubmit={handleGrantDelegation} className="ff-card p-5 space-y-3 text-xs">
+                <h2 className="font-display font-bold text-base">Grant Scoped Delegation (24h)</h2>
+                <select value={delFacultyId} onChange={(e) => setDelFacultyId(e.target.value)} className="ff-select">
+                  {faculties.map((f) => <option key={f.user_id} value={f.user_id}>{f.name} ({f.email})</option>)}
+                </select>
+                <select value={delOfferingId} onChange={(e) => setDelOfferingId(e.target.value)} className="ff-select">
+                  {offerings.map((o) => <option key={o.offering_id} value={o.offering_id}>{o.course_code} — Sec {o.section}</option>)}
+                </select>
+                <input required value={delReason} onChange={(e) => setDelReason(e.target.value)} placeholder="Delegation reason" className="ff-input" />
+                <button type="submit" className="ff-btn ff-btn-primary w-full">Grant 24h Permission</button>
+              </form>
+
+              <div className="ff-card p-5 space-y-2 text-xs">
+                <h2 className="font-display font-bold text-base">Effective Policies</h2>
+                {policies.map((p) => (
+                  <div key={p.policy_id} className="p-2.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border)]">
+                    <div className="font-semibold">{p.department} • {p.version}</div>
+                    <div className="text-[var(--muted)]">Min {p.min_attendance_pct}% • Late={p.late_weight} • ExcusedInDenom={String(p.excused_in_denominator)}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="grid lg:grid-cols-3 gap-5 text-xs">
+          <form onSubmit={saveSettings} className="ff-card p-5 space-y-3">
+            <h2 className="font-display font-bold text-base">Global Threshold Settings</h2>
+            <label className="block">Critical Attendance Below (%)<input type="number" value={settings.attendance_critical} onChange={(e) => setSettings({ ...settings, attendance_critical: e.target.value })} className="ff-input mt-1" /></label>
+            <label className="block">Advisory Up To (%)<input type="number" value={settings.attendance_advisory} onChange={(e) => setSettings({ ...settings, attendance_advisory: e.target.value })} className="ff-input mt-1" /></label>
+            <label className="block">CIE Cutoff (%)<input type="number" value={settings.cie_low} onChange={(e) => setSettings({ ...settings, cie_low: e.target.value })} className="ff-input mt-1" /></label>
+            <label className="block">Sudden CIE Drop Points<input type="number" value={settings.cie_drop} onChange={(e) => setSettings({ ...settings, cie_drop: e.target.value })} className="ff-input mt-1" /></label>
+            <button type="submit" className="ff-btn ff-btn-primary w-full">Update Thresholds</button>
+          </form>
+
+          <form onSubmit={createCourse} className="ff-card p-5 space-y-3">
+            <h2 className="font-display font-bold text-base">Create Course & Default Offering</h2>
+            <input required value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Course Name (e.g., Operating Systems)" className="ff-input" />
+            <input required value={cCode} onChange={(e) => setCCode(e.target.value)} placeholder="Course Code (e.g., CS401)" className="ff-input font-mono" />
+            <input required type="number" min={1} max={8} value={cSem} onChange={(e) => setCSem(e.target.value)} placeholder="Semester" className="ff-input" />
+            <select value={cFac} onChange={(e) => setCFac(e.target.value)} className="ff-select">
+              {faculties.map((f) => <option key={f.user_id} value={f.user_id}>{f.name} ({f.role})</option>)}
+            </select>
+            <button type="submit" className="ff-btn ff-btn-primary w-full">Create Course</button>
+          </form>
+
+          <form onSubmit={createUser} className="ff-card p-5 space-y-3">
+            <h2 className="font-display font-bold text-base">Create User Account ({users.length} total)</h2>
+            <input required value={uName} onChange={(e) => setUName(e.target.value)} placeholder="Full Name" className="ff-input" />
+            <input required type="email" value={uEmail} onChange={(e) => setUEmail(e.target.value)} placeholder="email@college.edu" className="ff-input" />
+            <select value={uRole} onChange={(e) => setURole(e.target.value)} className="ff-select">
+              <option value="faculty">faculty</option>
+              <option value="admin">admin (HOD)</option>
+              <option value="student">student</option>
+            </select>
+            <input required type="password" value={uPass} onChange={(e) => setUPass(e.target.value)} placeholder="Password" className="ff-input" />
+            <button type="submit" className="ff-btn ff-btn-outline w-full">Create Account</button>
           </form>
         </div>
       )}
     </div>
-  )
+  );
 }

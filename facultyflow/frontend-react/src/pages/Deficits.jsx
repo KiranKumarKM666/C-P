@@ -1,455 +1,400 @@
-import { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
-import {
-  Chart as ChartJS, ArcElement, CategoryScale, LinearScale, PointElement,
-  LineElement, Title, Tooltip, Legend
-} from 'chart.js'
-import { Doughnut, Line } from 'react-chartjs-2'
-import {
-  getDeficits, getSummary, getAttendanceTrend, draftAdvisory, approveAdvisory
-} from '../api.js'
-import { useCourse } from '../context/CourseContext.jsx'
+import { useEffect, useState } from "react";
+import { ArcElement, CategoryScale, Chart as ChartJS, Legend, LinearScale, LineElement, PointElement, Tooltip } from "chart.js";
+import { Doughnut, Line } from "react-chartjs-2";
+import { api } from "../api";
+import ThreeDataPrism from "../components/ThreeDataPrism";
+import { useCourse } from "../context/CourseContext";
 
-ChartJS.register(ArcElement, CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend)
-
-// Mathematical probability calculation of classes required to reach 75%
-function calcClassesNeeded(attended, total, target = 75) {
-  if (!total || total === 0) return null
-  const pctNow = (attended / total) * 100
-  if (pctNow >= target) {
-    // how many can be missed
-    const canMiss = Math.floor((attended - (target / 100) * total) / (1 - target / 100))
-    return { status: 'above', canMiss: Math.max(0, canMiss), pct: pctNow }
-  }
-  // (attended + x)/(total + x) >= target/100
-  const needed = Math.ceil(((target * total) / 100 - attended) / (1 - target / 100))
-  return { status: 'below', needed: Math.max(0, needed), pct: pctNow }
-}
-
-function AdvisoryModal({ student, courseId, onClose, onApproved }) {
-  const [draft, setDraft] = useState('')
-  const [advisoryId, setAdvisoryId] = useState(null)
-  const [loading, setLoading] = useState(false)
-  const [approving, setApproving] = useState(false)
-  const [err, setErr] = useState('')
-  const [step, setStep] = useState('draft') // draft | edit | done
-
-  const handleDraft = async () => {
-    setLoading(true)
-    setErr('')
-    try {
-      const res = await draftAdvisory({
-        student_id: student.student_id,
-        course_id: parseInt(courseId),
-        issue_type: student.reason || student.deficit_reasons?.[0] || 'attendance shortage',
-      })
-      setDraft(res.ai_draft || res.draft || '')
-      setAdvisoryId(res.advisory_id)
-      setStep('edit')
-    } catch (ex) {
-      setErr(ex.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleApprove = async () => {
-    setApproving(true)
-    setErr('')
-    try {
-      await approveAdvisory(advisoryId, { final_message: draft.trim() })
-      setStep('done')
-      onApproved()
-    } catch (ex) {
-      setErr(ex.message)
-    } finally {
-      setApproving(false)
-    }
-  }
-
-  const wordCount = draft.trim() ? draft.trim().split(/\s+/).length : 0
-
-  return (
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal-box page-enter max-w-lg">
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 text-text-3 hover:text-text text-xl font-light"
-        >
-          ✕
-        </button>
-
-        <div className="flex items-center gap-2 mb-1">
-          <span className="text-xl">✨</span>
-          <h2 className="font-bold text-base text-text">AI Academic Advisory</h2>
-        </div>
-        <p className="text-xs text-text-2 mb-4">
-          Drafting guidance for <b className="text-text">{student.name}</b> ({student.usn})
-        </p>
-
-        {step === 'draft' && (
-          <div className="flex flex-col gap-3">
-            <div className="card-flat text-xs text-text-2 leading-relaxed">
-              <strong>Human-in-the-loop guarantee:</strong> The AI will generate a constructive, motivating draft based on attendance and CIE deficits. You will inspect, modify, and explicitly approve it before the student can view it.
-            </div>
-            {err && <div className="text-xs text-red-600 bg-red-50 p-2.5 rounded border border-red-200">{err}</div>}
-            <button
-              onClick={handleDraft}
-              disabled={loading}
-              className="btn justify-center mt-2"
-            >
-              {loading ? <><span className="spinner" /> Synthesizing AI Draft…</> : '✨ Generate AI Draft'}
-            </button>
-          </div>
-        )}
-
-        {step === 'edit' && (
-          <div className="flex flex-col gap-3">
-            <div className="text-xs text-text-3 flex justify-between items-center">
-              <span>Review & personalize before sending:</span>
-              <span className={`font-mono font-semibold ${wordCount > 120 ? 'text-red-600' : 'text-text-3'}`}>
-                {wordCount} / 120 words
-              </span>
-            </div>
-            <textarea
-              className="inp text-xs leading-relaxed"
-              rows={7}
-              value={draft}
-              onChange={e => setDraft(e.target.value)}
-              placeholder="Advisory message body…"
-            />
-            {wordCount > 120 && (
-              <p className="text-[0.7rem] text-red-600">
-                Warning: Advisories should stay concise (under 120 words) for student engagement.
-              </p>
-            )}
-            {err && <div className="text-xs text-red-600 bg-red-50 p-2 rounded border border-red-200">{err}</div>}
-            <div className="flex gap-2 mt-2">
-              <button
-                type="button"
-                onClick={() => setStep('draft')}
-                className="btn-ghost flex-1 justify-center text-xs"
-              >
-                ← Regenerate
-              </button>
-              <button
-                type="button"
-                onClick={handleApprove}
-                disabled={approving || !draft.trim()}
-                className="btn flex-1 justify-center text-xs"
-              >
-                {approving ? <><span className="spinner" /> Approving…</> : '✓ Approve & Send to Student'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 'done' && (
-          <div className="flex flex-col items-center gap-3 py-6 text-center">
-            <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center text-2xl">
-              ✓
-            </div>
-            <p className="text-sm font-bold text-accent">
-              Advisory Approved & Dispatched
-            </p>
-            <p className="text-xs text-text-2">
-              The student will now be able to read this approved message inside their Student Portal.
-            </p>
-            <button onClick={onClose} className="btn-ghost btn-sm mt-2">
-              Close
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
+ChartJS.register(ArcElement, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend);
 
 export default function Deficits() {
-  const { id } = useParams()
-  const { activeCourseId, activeCourse } = useCourse()
-  const courseId = id || activeCourseId
+  const { selectedCourseId } = useCourse();
+  const [flagged, setFlagged] = useState([]);
+  const [summary, setSummary] = useState([]);
+  const [trend, setTrend] = useState({ labels: [], values: [] });
+  const [advisories, setAdvisories] = useState([]);
+  const [interventions, setInterventions] = useState([]);
 
-  const [deficits, setDeficits] = useState([])
-  const [summary, setSummary] = useState([])
-  const [trend, setTrend] = useState({ labels: [], values: [] })
-  const [loading, setLoading] = useState(true)
-  const [err, setErr] = useState('')
-  const [modalStudent, setModalStudent] = useState(null)
+  // Advisory Modal Draft/Edit/Approve
+  const [editingAdv, setEditingAdv] = useState(null); // { advisory_id, usn, name, text }
+  // Intervention Form
+  const [invTarget, setInvTarget] = useState(null);
+  const [invAction, setInvAction] = useState("Mentor check-in + remedial assignment");
+  const [invAssignee, setInvAssignee] = useState("Class Mentor");
+  const [invDue, setInvDue] = useState(() => new Date().toISOString().slice(0, 10));
+
+  // Per-Recipient Channel Composer (Phase 4)
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [channel, setChannel] = useState("whatsapp");
+  const [purpose, setPurpose] = useState("attendance");
+  const [recipientType, setRecipientType] = useState("guardian");
+  const [customMsg, setCustomMsg] = useState("");
+  const [draft, setDraft] = useState(null);
+  const [sendResult, setSendResult] = useState(null);
+
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
 
   const loadData = async () => {
-    if (!courseId) return
-    setLoading(true)
-    setErr('')
+    if (!selectedCourseId) return;
     try {
-      const [d, s, t] = await Promise.all([
-        getDeficits(courseId),
-        getSummary(courseId).catch(() => []),
-        getAttendanceTrend(courseId).catch(() => ({ labels: [], values: [] }))
-      ])
-      setDeficits(d)
-      setSummary(s)
-      setTrend(t.labels ? t : { labels: (t.rows || []).map(r => r.date), values: (t.rows || []).map(r => r.percentage) })
-    } catch (ex) {
-      setErr(ex.message)
-    } finally {
-      setLoading(false)
-    }
-  }
+      const [defs, sum, tr, advs, invs] = await Promise.all([
+        api(`/deficits?course_id=${selectedCourseId}`).catch(() => []),
+        api(`/courses/${selectedCourseId}/summary`).catch(() => []),
+        api(`/courses/${selectedCourseId}/attendance-trend`).catch(() => ({ labels: [], values: [] })),
+        api(`/advisories?course_id=${selectedCourseId}`).catch(() => []),
+        api(`/courses/${selectedCourseId}/interventions`).catch(() => []),
+      ]);
+      setFlagged(defs || []);
+      setSummary(sum || []);
+      setTrend(tr || { labels: [], values: [] });
+      setAdvisories(advs || []);
+      setInterventions(invs || []);
+    } catch {}
+  };
 
   useEffect(() => {
-    loadData()
-  }, [courseId])
+    loadData();
+  }, [selectedCourseId]);
 
-  if (!courseId) {
-    return (
-      <div className="card empty-state">
-        <div className="text-3xl mb-2">📚</div>
-        <div className="font-semibold text-text">No Course Selected</div>
-        <p className="text-sm text-text-2 mt-1">Please select an assigned course from the top dropdown.</p>
-      </div>
-    )
-  }
+  const generateDraft = async (stu) => {
+    setErr("");
+    setMsg("");
+    try {
+      const res = await api("/advisories/generate", {
+        method: "POST",
+        body: { student_id: stu.student_id, course_id: selectedCourseId },
+      });
+      setEditingAdv({
+        advisory_id: res.advisory_id,
+        usn: stu.usn,
+        name: stu.name,
+        text: res.ai_draft,
+      });
+      loadData();
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <div className="spinner w-8 h-8" />
-      </div>
-    )
-  }
+  const approveAdvisory = async (e) => {
+    e.preventDefault();
+    if (!editingAdv) return;
+    setErr("");
+    try {
+      await api(`/advisories/${editingAdv.advisory_id}/approve`, {
+        method: "POST",
+        body: { final_message: editingAdv.text },
+      });
+      setMsg(`Approved advisory for ${editingAdv.usn}. Visible now on Student Portal.`);
+      setEditingAdv(null);
+      loadData();
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
 
-  const criticalCount = summary.filter(r => r.attendance_status === 'Critical').length
-  const advisoryCount = summary.filter(r => r.attendance_status === 'Advisory').length
-  const safeCount     = summary.filter(r => r.attendance_status === 'Safe').length
+  const submitIntervention = async (e) => {
+    e.preventDefault();
+    if (!invTarget) return;
+    setErr("");
+    try {
+      await api("/interventions", {
+        method: "POST",
+        body: {
+          student_id: invTarget.student_id,
+          course_id: selectedCourseId,
+          issue: (invTarget.reasons || ["Attendance/CIE Risk"]).join("; ").slice(0, 220),
+          risk_level: invTarget.risk_level || "Yellow",
+          action: invAction,
+          assigned_to: invAssignee,
+          due_date: invDue,
+        },
+      });
+      setMsg(`Created closed-loop intervention for ${invTarget.usn}.`);
+      setInvTarget(null);
+      loadData();
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
 
-  const donutData = {
-    labels: ['Critical', 'Advisory', 'Safe'],
-    datasets: [{
-      data: [criticalCount, advisoryCount, safeCount],
-      backgroundColor: ['#c0392b', '#c05621', '#2d6a4f'],
-      borderWidth: 2,
-      borderColor: '#ffffff',
-    }]
-  }
+  const updateIntervention = async (id, patch) => {
+    setErr("");
+    try {
+      await api(`/interventions/${id}`, { method: "PATCH", body: patch });
+      loadData();
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
 
-  const lineData = {
-    labels: trend.labels?.length ? trend.labels : ['Day 1', 'Day 2', 'Day 3'],
-    datasets: [{
-      label: 'Attendance %',
-      data: trend.values?.length ? trend.values : [85, 80, 78],
-      borderColor: '#2d6a4f',
-      backgroundColor: 'rgba(45, 106, 79, 0.08)',
-      fill: true,
-      tension: 0.35,
-      pointRadius: 3,
-      pointBackgroundColor: '#2d6a4f',
-    }]
-  }
+  const handleCreateDraft = async (e) => {
+    e.preventDefault();
+    setErr("");
+    setSendResult(null);
+    if (!selectedIds.length) return setErr("Select at least one flagged student.");
+    try {
+      setDraft(
+        await api("/messages/drafts", {
+          method: "POST",
+          body: {
+            channel,
+            purpose,
+            recipient_type: recipientType,
+            student_ids: selectedIds,
+            message_text: customMsg.trim() || undefined,
+          },
+        })
+      );
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+
+  const handleApproveSend = async () => {
+    if (!draft) return;
+    setErr("");
+    try {
+      const res = await api(`/messages/drafts/${draft.campaign_id}/approve-send`, { method: "POST" });
+      setSendResult(res);
+      setMsg(`Sent/queued campaign (${res.mode}) across ${res.deliveries.length} individual delivery record(s).`);
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+
+  const handleRetry = async (deliveryId) => {
+    setErr("");
+    try {
+      const res = await api(`/messages/deliveries/${deliveryId}/retry`, { method: "POST" });
+      setSendResult((prev) =>
+        prev ? { ...prev, deliveries: prev.deliveries.map((d) => (d.delivery_id === deliveryId ? { ...d, status: res.status } : d)) } : prev
+      );
+      setMsg(res.retried ? `Retried #${deliveryId}.` : `Already "${res.status}" (deduplicated).`);
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+
+  const riskScatterItems = summary.map((s) => ({ label: s.usn, value: s.attendance_pct ?? 0, cie: s.cie_pct ?? 0, risk: s.risk_level }));
+  const tierCounts = ["Safe", "Advisory", "Critical"].map((st) => summary.filter((s) => s.attendance_status === st).length);
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* Title */}
+    <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-text">
-          Needs Attention & Deficit Analysis
-        </h1>
-        <p className="text-xs font-medium text-text-2 mt-0.5">
-          {activeCourse ? `${activeCourse.course_code} · ${activeCourse.course_name}` : `Course #${courseId}`}
-        </p>
+        <div className="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
+          3D Risk Matrix • Trend Analytics • Closed-Loop Interventions • Consent-Gated Outreach
+        </div>
+        <h1 className="text-2xl font-display font-bold mt-1">Deficits, Explainable Advisories & Messaging</h1>
       </div>
 
-      {err && <div className="card bg-red-50 border-red-200 text-red-700 text-sm font-medium py-2.5 px-4">{err}</div>}
+      {err && <div className="p-3 rounded-xl bg-[var(--crimson-soft)] text-[var(--crimson)] text-xs font-medium">{err}</div>}
+      {msg && <div className="p-3 rounded-xl bg-[var(--emerald-soft)] text-[var(--emerald)] text-xs font-medium">{msg}</div>}
 
-      {/* Top Split: Attendance Donut + Trend Line + Quick Stats Grid like before */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Donut Card */}
-        <div className="card flex flex-col items-center justify-center p-4">
-          <h3 className="font-bold text-xs uppercase tracking-wider text-text-2 mb-2">Attendance Split</h3>
-          <div className="w-32 h-32 relative">
+      {/* 3D Risk Scatter + Chart.js Doughnut & Trend */}
+      <div className="grid lg:grid-cols-3 gap-5">
+        <div className="ff-card p-4">
+          <div className="text-xs font-semibold text-[var(--muted)] mb-1">3D Risk Cube (Attendance × CIE × Risk)</div>
+          <ThreeDataPrism mode="risk" items={riskScatterItems} height={190} />
+        </div>
+        <div className="ff-card p-4 flex flex-col items-center">
+          <div className="text-xs font-semibold text-[var(--muted)] self-start mb-2">Attendance Tiers</div>
+          <div className="w-40 h-40">
             <Doughnut
-              data={donutData}
-              options={{
-                cutout: '70%',
-                plugins: { legend: { display: false } },
-                maintainAspectRatio: false
+              data={{
+                labels: ["Safe", "Advisory", "Critical"],
+                datasets: [{ data: tierCounts, backgroundColor: ["#059669", "#d97706", "#dc2626"], borderWidth: 0 }],
               }}
+              options={{ plugins: { legend: { position: "bottom", labels: { boxWidth: 10, font: { size: 10 } } } }, maintainAspectRatio: false }}
             />
           </div>
-          <div className="flex gap-3 text-[0.7rem] font-semibold mt-2">
-            <span className="text-red-700">Crit: {criticalCount}</span>
-            <span className="text-amber-700">Adv: {advisoryCount}</span>
-            <span className="text-emerald-700">Safe: {safeCount}</span>
-          </div>
         </div>
-
-        {/* Daily Class Trend Line */}
-        <div className="card flex flex-col justify-between p-4">
-          <h3 className="font-bold text-xs uppercase tracking-wider text-text-2 mb-1">Daily Class Trend (%)</h3>
-          <div className="h-32 w-full relative">
+        <div className="ff-card p-4">
+          <div className="text-xs font-semibold text-[var(--muted)] mb-2">Attendance % Trend</div>
+          <div className="h-40">
             <Line
-              data={lineData}
-              options={{
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
-                scales: {
-                  y: { min: 0, max: 100, ticks: { stepSize: 25, font: { size: 9 } } },
-                  x: { ticks: { font: { size: 9 } } }
-                }
+              data={{
+                labels: trend.labels || [],
+                datasets: [{ label: "Attendance %", data: trend.values || [], borderColor: "#2563eb", backgroundColor: "rgba(37,99,235,0.12)", tension: 0.3 }],
               }}
+              options={{ maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { min: 0, max: 100 } } }}
             />
-          </div>
-        </div>
-
-        {/* Quick Stats Grid */}
-        <div className="card flex flex-col justify-between p-4">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="font-bold text-xs uppercase tracking-wider text-text-2">Deficit Overview</h3>
-            <span className="text-[0.68rem] text-accent font-bold">● Active 3D Engine</span>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="p-2.5 rounded-lg bg-surface-2 border border-border">
-              <div className="text-xl font-bold text-red-700">{criticalCount}</div>
-              <div className="text-[0.68rem] font-semibold text-text-2">Critical (&lt;75%)</div>
-            </div>
-            <div className="p-2.5 rounded-lg bg-surface-2 border border-border">
-              <div className="text-xl font-bold text-amber-700">{advisoryCount}</div>
-              <div className="text-[0.68rem] font-semibold text-text-2">Advisory (75–85%)</div>
-            </div>
-            <div className="p-2.5 rounded-lg bg-surface-2 border border-border">
-              <div className="text-xl font-bold text-emerald-700">{safeCount}</div>
-              <div className="text-[0.68rem] font-semibold text-text-2">Safe (&gt;85%)</div>
-            </div>
-            <div className="p-2.5 rounded-lg bg-surface-2 border border-border">
-              <div className="text-xl font-bold text-text">{deficits.length}</div>
-              <div className="text-[0.68rem] font-semibold text-text-2">Flagged Students</div>
-            </div>
           </div>
         </div>
       </div>
 
-      {/* Flagged Students Table with Classes to 75% Probability & AI Advisory Action */}
-      <div className="card flex flex-col gap-4">
-        <div className="flex items-center justify-between pb-2 border-b border-border">
-          <h2 className="font-bold text-sm text-text">
-            Flagged Students — Needs Attention ({deficits.length})
-          </h2>
-          <span className="text-xs text-text-3">Ranked by compound risk priority</span>
-        </div>
-
-        {deficits.length === 0 ? (
-          <div className="empty-state py-12">
-            <div className="text-3xl mb-2">🎉</div>
-            <div className="font-semibold text-text">No at-risk students in this course</div>
-            <p className="text-xs text-text-2 mt-1">All enrolled students are currently meeting attendance and marks thresholds.</p>
+      {/* Explainable Advisory Edit/Approve Modal */}
+      {editingAdv && (
+        <form onSubmit={approveAdvisory} className="ff-card p-5 border-[var(--accent)]/40 bg-[var(--accent-soft)] space-y-3 text-xs">
+          <div className="font-display font-bold text-sm">Review, Edit & Explicitly Approve Advisory — {editingAdv.name} ({editingAdv.usn})</div>
+          <textarea rows={7} value={editingAdv.text} onChange={(e) => setEditingAdv({ ...editingAdv, text: e.target.value })} className="ff-textarea font-mono" />
+          <div className="flex gap-2">
+            <button type="submit" className="ff-btn ff-btn-emerald">Approve & Publish to Student Portal</button>
+            <button type="button" onClick={() => setEditingAdv(null)} className="ff-btn ff-btn-outline">Close Draft</button>
           </div>
-        ) : (
-          <div className="tbl-wrap">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>Priority</th>
-                  <th>USN</th>
-                  <th>Student Name</th>
-                  <th>Attendance</th>
-                  <th>Classes to 75%</th>
-                  <th>CIE %</th>
-                  <th>Flags / Reasons</th>
-                  <th className="text-right">Action</th>
-                </tr>
-              </thead>
+        </form>
+      )}
+
+      {/* New Intervention Modal */}
+      {invTarget && (
+        <form onSubmit={submitIntervention} className="ff-card p-5 border-[var(--amber)]/40 bg-[var(--amber-soft)] space-y-3 text-xs">
+          <div className="font-display font-bold text-sm">Assign Actionable Follow-Up — {invTarget.name} ({invTarget.usn})</div>
+          <div className="grid sm:grid-cols-3 gap-2">
+            <input required value={invAction} onChange={(e) => setInvAction(e.target.value)} placeholder="Action" className="ff-input" />
+            <input required value={invAssignee} onChange={(e) => setInvAssignee(e.target.value)} placeholder="Owner / Mentor" className="ff-input" />
+            <input required type="date" value={invDue} onChange={(e) => setInvDue(e.target.value)} className="ff-input" />
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" className="ff-btn ff-btn-primary">Create Intervention Task</button>
+            <button type="button" onClick={() => setInvTarget(null)} className="ff-btn ff-btn-outline">Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {/* Flagged Students + Per-Recipient Messenger */}
+      <div className="grid lg:grid-cols-3 gap-5">
+        <div className="lg:col-span-2 ff-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[var(--border)] flex items-center justify-between">
+            <h2 className="font-display font-bold text-base">Flagged Students & Recovery Need</h2>
+            <span className="text-xs text-[var(--muted)]">{selectedIds.length} picked</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="ff-table text-xs">
+              <thead><tr><th>Pick</th><th>USN & Name</th><th>Standing</th><th>Explainability Pills</th><th>Actions</th></tr></thead>
               <tbody>
-                {deficits.map(r => {
-                  const prob = calcClassesNeeded(r.attended, r.total_classes, 75)
-                  const tier = r.priority || r.risk_tier || (r.attendance_pct < 75 ? 'Critical' : 'Advisory')
-
-                  const priorityBadges = {
-                    Urgent:   'badge-urgent',
-                    Critical: 'badge-critical',
-                    Advisory: 'badge-advisory',
-                    Safe:     'badge-safe',
-                  }
-                  const badgeCls = priorityBadges[tier] || 'badge-critical'
-
-                  return (
-                    <tr key={r.student_id}>
-                      <td>
-                        <span className={`badge ${badgeCls}`}>{tier}</span>
-                      </td>
-                      <td className="font-mono text-xs font-semibold text-text">{r.usn}</td>
-                      <td className="font-medium text-text">{r.name}</td>
-                      <td>
-                        <span className={`font-bold text-xs ${
-                          (r.attendance_pct || 0) < 75 ? 'text-red-700' :
-                          (r.attendance_pct || 0) <= 85 ? 'text-amber-700' : 'text-emerald-700'
-                        }`}>
-                          {r.attendance_pct != null ? `${r.attendance_pct.toFixed(1)}%` : 'No Data'}
-                        </span>
-                      </td>
-                      <td>
-                        {prob ? (
-                          prob.status === 'above' ? (
-                            <span className="text-emerald-700 text-xs font-bold">
-                              Can miss {prob.canMiss}
-                            </span>
-                          ) : (
-                            <div className="flex flex-col gap-1">
-                              <span className="text-red-700 text-xs font-bold">
-                                Need {prob.needed} more
-                              </span>
-                              <div className="w-20 h-1.5 rounded-full bg-border overflow-hidden">
-                                <div
-                                  className="h-full bg-red-600"
-                                  style={{ width: `${Math.min(100, (prob.pct / 75) * 100)}%` }}
-                                />
-                              </div>
-                            </div>
-                          )
-                        ) : (
-                          <span className="text-text-3 text-xs">—</span>
-                        )}
-                      </td>
-                      <td>
-                        <span className={`text-xs font-bold ${
-                          (r.cie_pct || 0) < 40 ? 'text-red-700' : 'text-emerald-700'
-                        }`}>
-                          {r.cie_pct != null ? `${r.cie_pct.toFixed(1)}%` : '—'}
-                        </span>
-                      </td>
-                      <td className="text-xs text-text-2 max-w-xs leading-normal">
-                        {r.reason || r.deficit_reasons?.join(', ') || 'Attendance deficit'}
-                      </td>
-                      <td className="text-right">
-                        <button
-                          type="button"
-                          onClick={() => setModalStudent(r)}
-                          className="btn btn-sm text-xs py-1 px-2.5 font-semibold"
-                        >
-                          ✨ Draft advisory
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
+                {flagged.map((f) => (
+                  <tr key={f.student_id}>
+                    <td>
+                      <input type="checkbox" checked={selectedIds.includes(f.student_id)} onChange={() => setSelectedIds((p) => (p.includes(f.student_id) ? p.filter((x) => x !== f.student_id) : [...p, f.student_id]))} />
+                    </td>
+                    <td>
+                      <div className="font-mono font-semibold">{f.usn}</div>
+                      <div>{f.name}</div>
+                    </td>
+                    <td className="tabular-nums">
+                      <div>Att: {f.attendance_pct ?? "—"}%</div>
+                      <div>CIE: {f.cie_pct ?? "—"}%</div>
+                    </td>
+                    <td className="max-w-xs space-y-1">
+                      {(f.explain || []).map((ex, i) => (
+                        <div key={i} className="ff-badge ff-badge-neutral !text-[10px] mr-1">{ex.rule}: {ex.value} (req {ex.threshold})</div>
+                      ))}
+                      {(!f.explain || !f.explain.length) && <span className="text-[var(--muted)]">{(f.reasons || []).join("; ")}</span>}
+                    </td>
+                    <td className="flex flex-col gap-1">
+                      <button type="button" onClick={() => generateDraft(f)} className="ff-btn ff-btn-outline !py-1 !px-2 !text-[11px]">Draft Advisory</button>
+                      <button type="button" onClick={() => setInvTarget(f)} className="ff-btn ff-btn-primary !py-1 !px-2 !text-[11px]">+ Intervene</button>
+                    </td>
+                  </tr>
+                ))}
+                {flagged.length === 0 && <tr><td colSpan={5} className="text-center text-[var(--muted)] py-8">No flagged students.</td></tr>}
               </tbody>
             </table>
           </div>
-        )}
+        </div>
+
+        {/* Consent-Gated Multi-Channel Composer */}
+        <div className="ff-card p-5 space-y-3 text-xs">
+          <h2 className="font-display font-bold text-base">Per-Recipient Outreach Composer</h2>
+          <form onSubmit={handleCreateDraft} className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              <select value={channel} onChange={(e) => setChannel(e.target.value)} className="ff-select">
+                <option value="whatsapp">WhatsApp Queue/API</option>
+                <option value="click_to_chat">Click-to-Chat</option>
+                <option value="in_app">In-App Notice</option>
+              </select>
+              <select value={recipientType} onChange={(e) => setRecipientType(e.target.value)} className="ff-select">
+                <option value="guardian">Verified Guardian</option>
+                <option value="student">Student</option>
+              </select>
+            </div>
+            <select value={purpose} onChange={(e) => setPurpose(e.target.value)} className="ff-select">
+              <option value="attendance">Attendance Digest</option>
+              <option value="marks">Marks (Opt-In Only)</option>
+              <option value="general">Mentor Check-In</option>
+            </select>
+            <textarea rows={3} value={customMsg} onChange={(e) => setCustomMsg(e.target.value)} className="ff-textarea" placeholder="Optional template override..." />
+            <button type="submit" className="ff-btn ff-btn-primary w-full">Preview Individual Messages</button>
+          </form>
+
+          {draft && (
+            <div className="space-y-2 pt-2 border-t border-[var(--border)]">
+              {draft.omitted?.length > 0 && (
+                <div className="p-2 rounded bg-[var(--amber-soft)] text-[var(--amber)]">
+                  Omitted ({draft.omitted.length}): {draft.omitted.map((o) => `${o.usn || o.student_id} (${o.reason})`).join(", ")}
+                </div>
+              )}
+              {draft.previews?.map((p) => (
+                <div key={p.delivery_id} className="p-2 rounded bg-[var(--bg-subtle)] border border-[var(--border)]">
+                  <div className="font-semibold">{p.recipient_label}</div>
+                  <div>{p.rendered_text}</div>
+                  {p.click_to_chat_url && <a href={p.click_to_chat_url} target="_blank" rel="noreferrer" className="text-[var(--accent)] underline">Open Click-to-Chat</a>}
+                </div>
+              ))}
+              <button type="button" disabled={!draft.previews?.length} onClick={handleApproveSend} className="ff-btn ff-btn-emerald w-full">{draft.button_label}</button>
+            </div>
+          )}
+
+          {sendResult && (
+            <div className="space-y-1.5 pt-2 border-t border-[var(--border)]">
+              {sendResult.deliveries.map((d) => (
+                <div key={d.delivery_id} className="flex items-center justify-between p-1.5 rounded bg-[var(--bg-subtle)]">
+                  <span className="ff-badge ff-badge-blue">{d.status}</span>
+                  <button type="button" onClick={() => handleRetry(d.delivery_id)} className="ff-btn ff-btn-outline !py-0.5 !px-2 !text-[10px]">Safe Retry</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Advisory Modal */}
-      {modalStudent && (
-        <AdvisoryModal
-          student={modalStudent}
-          courseId={courseId}
-          onClose={() => setModalStudent(null)}
-          onApproved={() => {
-            setModalStudent(null)
-            loadData()
-          }}
-        />
-      )}
+      {/* Closed-Loop Interventions + Advisories */}
+      <div className="grid lg:grid-cols-2 gap-5 text-xs">
+        <div className="ff-card p-5 space-y-3">
+          <h2 className="font-display font-bold text-base">Intervention Follow-Up Tracker ({interventions.length})</h2>
+          <div className="space-y-2 max-h-60 overflow-y-auto">
+            {interventions.map((inv) => (
+              <div key={inv.intervention_id} className="p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)] space-y-1.5">
+                <div className="flex justify-between font-semibold">
+                  <span>{inv.usn} — {inv.student_name}</span>
+                  <span>Due: {inv.due_date || "—"}</span>
+                </div>
+                <div>{inv.action} (Owner: {inv.assigned_to})</div>
+                <div className="flex gap-2">
+                  <select value={inv.status} onChange={(e) => updateIntervention(inv.intervention_id, { status: e.target.value })} className="ff-select !py-1 !text-xs">
+                    {["Pending", "In Progress", "Completed"].map((s) => <option key={s}>{s}</option>)}
+                  </select>
+                  <select value={inv.outcome || "Pending"} onChange={(e) => updateIntervention(inv.intervention_id, { outcome: e.target.value })} className="ff-select !py-1 !text-xs">
+                    {["Pending", "Attendance improved", "No improvement", "Escalated"].map((o) => <option key={o}>{o}</option>)}
+                  </select>
+                </div>
+              </div>
+            ))}
+            {interventions.length === 0 && <div className="text-[var(--muted)]">No interventions assigned yet.</div>}
+          </div>
+        </div>
+
+        <div className="ff-card p-5 space-y-3">
+          <h2 className="font-display font-bold text-base">Advisories History ({advisories.length})</h2>
+          <div className="space-y-2 max-h-60 overflow-y-auto">
+            {advisories.map((a) => (
+              <div key={a.advisory_id} className="p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)] space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">{a.student_name} ({a.usn})</span>
+                  <div className="flex gap-1.5 items-center">
+                    <span className={`ff-badge ${a.faculty_approved ? "ff-badge-green" : "ff-badge-yellow"}`}>{a.faculty_approved ? "Approved" : "Draft"}</span>
+                    {!a.faculty_approved && (
+                      <button type="button" onClick={() => setEditingAdv({ advisory_id: a.advisory_id, usn: a.usn, name: a.student_name, text: a.ai_draft })} className="text-[var(--accent)] underline">Review</button>
+                    )}
+                  </div>
+                </div>
+                <div className="whitespace-pre-wrap text-[var(--ink-2)]">{a.final_message || a.ai_draft}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
-  )
+  );
 }

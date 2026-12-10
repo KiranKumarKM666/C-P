@@ -39,7 +39,7 @@ class StudentCreate(BaseModel):
 
 class AttendanceRecord(BaseModel):
     student_id: int
-    status: Literal["Present", "Absent", "Late", "On Duty"]
+    status: Literal["Present", "Absent", "Late", "On Duty", "Excused"]
     reason: Optional[str] = None
 
 
@@ -158,7 +158,7 @@ class PasswordResetResolveIn(BaseModel):
 
 
 class AttendanceEditIn(BaseModel):
-    status: Literal["Present", "Absent", "Late", "On Duty"]
+    status: Literal["Present", "Absent", "Late", "On Duty", "Excused"]
     reason: str = Field(min_length=2)
 
 

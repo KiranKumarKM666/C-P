@@ -123,6 +123,7 @@ def commit_attendance_upload(course_id: int, records: list[dict] = Body(...), db
     return {"imported": inserted, "updated": updated}
 
 
+@router.put("/attendance/{attendance_id}")
 @router.patch("/attendance/{attendance_id}")
 def edit_attendance(attendance_id: int, body: AttendanceEditIn, db: Session = Depends(get_db),
                     user: User = Depends(require_role(*STAFF))):
@@ -155,6 +156,30 @@ def lock_attendance(course_id: int, date: dt.date, db: Session = Depends(get_db)
     return {"locked": count, "date": date.isoformat()}
 
 
+@router.get("/attendance/records")
+def list_attendance_records(course_id: int, date: dt.date, db: Session = Depends(get_db),
+                            user: User = Depends(require_role(*STAFF))):
+    get_course_for_user(db, user, course_id)
+    rows = (
+        db.query(Attendance, Student)
+        .join(Student, Student.student_id == Attendance.student_id)
+        .filter(Attendance.course_id == course_id, Attendance.date == date)
+        .order_by(Student.usn.asc(), Attendance.period.asc())
+        .all()
+    )
+    return [{
+        "attendance_id": a.attendance_id,
+        "student_id": s.student_id,
+        "usn": s.usn,
+        "name": s.name,
+        "period": a.period,
+        "status": a.status,
+        "reason": a.reason,
+        "is_locked": bool(a.is_locked),
+    } for a, s in rows]
+
+
+@router.get("/attendance/audit-logs")
 @router.get("/courses/{course_id}/attendance/audit")
 def attendance_audit_logs(course_id: int, db: Session = Depends(get_db),
                           user: User = Depends(require_role(*STAFF))):

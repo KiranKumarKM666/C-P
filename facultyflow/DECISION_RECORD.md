@@ -1,0 +1,14 @@
+# FacultyFlow — Phase 0 Architectural Decision Record (ADR)
+
+**Effective Date:** 2026-12-10 | **Version:** `v1.0` | **Status:** Approved Baseline
+
+| Decision | Frozen Rule |
+| :--- | :--- |
+| **A. Attendance Unit & Policy** | 8 period slots per day (`1..8`). Multi-period labs default to `1` attendance session (configurable per course policy). Default local policy: `Present=1/1`, `Late=1/1`, `On Duty=1/1`, `Excused=0/0` (excluded from eligible denominator), `Absent=0/1`; local threshold `75%` stored with institutional source & effective date (never claimed as a universal UGC rule). |
+| **B. Import Completeness** | Absent-only or Present-only imports leave unlisted roster students `Unmarked` unless the teacher explicitly enables *"This is the complete list"* (`complete_list=true`). Mixed `PRESENT`/`ABSENT`, duplicate tokens, or ambiguous suffixes block commit until resolved. Preview expires in 30 minutes and commit uses an idempotency key. |
+| **C. Lock & Corrections** | Same-day faculty edits allowed until `23:59` campus time (`Asia/Kolkata`); thereafter `Locked`. Historical edits require HOD approval or a scoped, expiring, non-transferable delegation (default max 7 days). All corrections append an `audit_event` in the same DB transaction without erasing old values. |
+| **D. Identity & Enrollment** | Separate `user`, `student_profile`, `course_offering` (course + section + term), and `enrollment`. Teachers propose enrollments via `enrollment_requests`; HOD approves (or uploads an HOD-approved roster). Existing users skip account creation; new users receive a single-use, time-limited activation link (`account_invitation`) to set their own password. |
+| **E. Guardian & Messaging** | In-app messages and external WhatsApp are separate channels. Default guardian policy: end-of-day absence digest or threshold crossing to verified, opted-in guardians only (`quiet_hours` supported; marks & class sheets excluded unless explicitly permitted). Official Meta Cloud API when configured; honest click-to-chat / labeled demo queue otherwise. |
+| **F. Files & Personal Docs** | Evidence and complaint uploads stored privately outside the web root with MIME/size validation and server-checked signed access. Personal identity documents (Aadhaar/PAN) are **excluded** from the default schema. |
+| **G. AI & Voice Boundary** | AI identity comes strictly from the authenticated server session. Only narrow permission-checked tools are exposed; uploaded notes/complaints/transcripts are treated as untrusted data. Drafts & voice sends require explicit human confirmation. |
+| **H. Stack & Phased Delivery** | FastAPI + SQLAlchemy (PostgreSQL prod / SQLite dev) + Alembic + React SPA. Core demo slice: Period 2 DSA -> upload/parse attendance -> resolve ambiguous USN -> commit -> student immediate view & recovery math -> draft/approve message -> student correction request approved by HOD. |

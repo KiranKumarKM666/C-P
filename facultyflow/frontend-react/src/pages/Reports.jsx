@@ -1,156 +1,101 @@
-import { useState } from 'react'
-import { useParams } from 'react-router-dom'
-import { downloadReport } from '../api.js'
-import { useCourse } from '../context/CourseContext.jsx'
+import { useState } from "react";
+import { downloadBlob } from "../api";
+import { useCourse } from "../context/CourseContext";
 
-const REPORTS = [
-  {
-    type: 'attendance',
-    title: 'Class-Wise Attendance Report',
-    icon: '📋',
-    color: 'border-l-4 border-l-emerald-600',
-    desc: 'Complete roll call history, present/absent ratios, and aggregate percentage for each enrolled student.'
-  },
-  {
-    type: 'cie',
-    title: 'Internal Marks (CIE) Report',
-    icon: '📊',
-    color: 'border-l-4 border-l-blue-600',
-    desc: 'Breakdown of scores across tests, quizzes, and labs with continuous internal evaluation standing.'
-  },
-  {
-    type: 'deficit',
-    title: 'Deficit & Follow-Up Report',
-    icon: '⚠️',
-    color: 'border-l-4 border-l-amber-600',
-    desc: 'Prioritized at-risk student registry, flagged thresholds, and mathematical classes required to reach 75%.'
-  },
-]
+const REPORT_TYPES = [
+  { kind: "attendance", title: "1. Attendance Summary Report", desc: "Student-wise attended, eligible totals, percentages, and risk statuses." },
+  { kind: "cie", title: "2. CIE & Marks Report", desc: "Assessment-by-assessment scores and normalized CIE percentages." },
+  { kind: "deficit", title: "3. Early-Warning Deficits Report", desc: "Priority-ranked flagged students with recovery need and reasons." },
+  { kind: "flagged", title: "4. Flagged Students Report", desc: "Focused list of Red, Orange, and Yellow risk cohort members." },
+  { kind: "subject_performance", title: "5. Subject Performance Report", desc: "Student performance compared against class CIE average." },
+  { kind: "correction_audit", title: "6. Correction & Audit Log Report", desc: "Append-only attendance and marks edits preserving original values and approvers." },
+  { kind: "intervention_followup", title: "7. Intervention Follow-Up Report", desc: "Closed-loop assigned mentor actions, due dates, and outcomes." },
+];
 
 export default function Reports() {
-  const { id } = useParams()
-  const { activeCourseId, activeCourse } = useCourse()
-  const courseId = id || activeCourseId
+  const { selectedCourseId, selectedCourse } = useCourse();
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [err, setErr] = useState("");
 
-  const today = new Date().toISOString().split('T')[0]
-  const [dateFrom, setDateFrom] = useState('')
-  const [dateTo, setDateTo] = useState(today)
-  const [loading, setLoading] = useState({})
-  const [err, setErr] = useState('')
-  const [success, setSuccess] = useState('')
+  const buildUrl = (kind, fmt) => {
+    const p = new URLSearchParams({ course_id: String(selectedCourseId || 1), format: fmt });
+    if (dateFrom) p.set("date_from", dateFrom);
+    if (dateTo) p.set("date_to", dateTo);
+    if (statusFilter) p.set("status", statusFilter);
+    return `/reports/${kind}?${p.toString()}`;
+  };
 
-  const handleDownload = async (type, format) => {
-    const key = `${type}-${format}`
-    setLoading(l => ({ ...l, [key]: true }))
-    setErr('')
-    setSuccess('')
+  const dl = async (path, fname) => {
+    setErr("");
     try {
-      const params = { course_id: courseId, format }
-      if (dateFrom) params.date_from = dateFrom
-      if (dateTo) params.date_to = dateTo
-      await downloadReport(type, params)
-      setSuccess(`✓ Successfully generated ${type.toUpperCase()} ${format.toUpperCase()} report.`)
-    } catch (ex) {
-      setErr(ex.message)
-    } finally {
-      setLoading(l => ({ ...l, [key]: false }))
+      await downloadBlob(path, fname);
+    } catch (e) {
+      setErr(e.message);
     }
-  }
-
-  if (!courseId) {
-    return (
-      <div className="card empty-state">
-        <div className="text-3xl mb-2">📚</div>
-        <div className="font-semibold text-text">No Course Selected</div>
-        <p className="text-sm text-text-2 mt-1">Please select an assigned course from the top dropdown.</p>
-      </div>
-    )
-  }
+  };
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-text">
-          Academic Report Generation
-        </h1>
-        <p className="text-xs font-medium text-text-2 mt-0.5">
-          {activeCourse ? `${activeCourse.course_code} · ${activeCourse.course_name}` : `Course #${courseId}`}
-        </p>
-      </div>
-
-      {err && <div className="card bg-red-50 border-red-200 text-red-700 text-sm font-medium py-2.5 px-4">{err}</div>}
-      {success && <div className="card bg-emerald-50 border-emerald-200 text-emerald-800 text-sm font-medium py-2.5 px-4">{success}</div>}
-
-      {/* Date Filter Bar */}
-      <div className="card flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-text-2 mb-1">
-              Date From (Optional)
-            </label>
-            <input
-              type="date"
-              className="inp text-xs w-auto font-medium"
-              value={dateFrom}
-              onChange={e => setDateFrom(e.target.value)}
-            />
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
+            PDF & Excel (.xlsx) Exports • Date & Status Filters
           </div>
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-text-2 mb-1">
-              Date To
-            </label>
-            <input
-              type="date"
-              className="inp text-xs w-auto font-medium"
-              value={dateTo}
-              max={today}
-              onChange={e => setDateTo(e.target.value)}
-            />
-          </div>
+          <h1 className="text-2xl font-display font-bold mt-1">Academic & Compliance Reports (7 Types)</h1>
         </div>
-        <div className="text-xs text-text-3 font-medium">
-          PDF and Excel files are generated on demand with verified totals.
+
+        <div className="flex flex-wrap gap-2 text-xs">
+          <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="ff-input !w-auto !py-1.5" />
+          <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="ff-input !w-auto !py-1.5" />
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="ff-select !w-auto !py-1.5">
+            <option value="">All Statuses</option>
+            <option value="Critical">Critical</option>
+            <option value="Advisory">Advisory</option>
+            <option value="Safe">Safe</option>
+          </select>
         </div>
       </div>
 
-      {/* Differentiated Report Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {REPORTS.map(r => (
-          <div key={r.type} className={`card flex flex-col justify-between gap-4 ${r.color} shadow-sm hover:shadow-md transition-shadow`}>
+      {err && <div className="p-3 rounded-xl bg-[var(--crimson-soft)] text-[var(--crimson)] text-xs font-medium">{err}</div>}
+
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {REPORT_TYPES.map((r) => (
+          <div key={r.kind} className="ff-card p-5 flex flex-col justify-between gap-4">
             <div>
-              <div className="flex items-center gap-3 mb-2">
-                <span className="text-3xl">{r.icon}</span>
-                <div>
-                  <h3 className="font-bold text-sm text-text leading-tight">{r.title}</h3>
-                  <span className="text-[0.68rem] uppercase tracking-wider text-accent font-semibold">
-                    Automated Export
-                  </span>
-                </div>
-              </div>
-              <p className="text-xs text-text-2 leading-relaxed mt-2">{r.desc}</p>
+              <h2 className="font-display font-bold text-sm">{r.title}</h2>
+              <p className="text-xs text-[var(--muted)] mt-1 leading-relaxed">{r.desc}</p>
             </div>
-
-            <div className="flex gap-2 pt-3 border-t border-border">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => handleDownload(r.type, 'pdf')}
-                disabled={loading[`${r.type}-pdf`]}
-                className="btn btn-sm flex-1 justify-center text-xs"
+                onClick={() => dl(buildUrl(r.kind, "pdf"), `${selectedCourse?.course_code || "course"}_${r.kind}.pdf`)}
+                className="ff-btn ff-btn-primary !py-1.5 !px-3 !text-xs"
               >
-                {loading[`${r.type}-pdf`] ? <span className="spinner" /> : '📄 PDF Report'}
+                PDF
               </button>
               <button
                 type="button"
-                onClick={() => handleDownload(r.type, 'xlsx')}
-                disabled={loading[`${r.type}-xlsx`]}
-                className="btn-ghost btn-sm flex-1 justify-center text-xs"
+                onClick={() => dl(buildUrl(r.kind, "xlsx"), `${selectedCourse?.course_code || "course"}_${r.kind}.xlsx`)}
+                className="ff-btn ff-btn-outline !py-1.5 !px-3 !text-xs"
               >
-                {loading[`${r.type}-xlsx`] ? <span className="spinner" /> : '📊 Excel'}
+                Excel (.xlsx)
               </button>
             </div>
           </div>
         ))}
       </div>
+
+      {/* Quick Raw CSV Downloads */}
+      <div className="ff-card p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <span className="font-semibold">Quick Raw CSV Feeds:</span>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => dl(`/reports/attendance.csv?course_id=${selectedCourseId}`, "attendance.csv")} className="ff-btn ff-btn-outline !py-1.5 !text-xs">Attendance CSV</button>
+          <button type="button" onClick={() => dl(`/reports/marks.csv?course_id=${selectedCourseId}`, "marks.csv")} className="ff-btn ff-btn-outline !py-1.5 !text-xs">Marks CSV</button>
+          <button type="button" onClick={() => dl(`/reports/audit.csv?course_id=${selectedCourseId}`, "audit.csv")} className="ff-btn ff-btn-outline !py-1.5 !text-xs">Audit CSV</button>
+        </div>
+      </div>
     </div>
-  )
+  );
 }

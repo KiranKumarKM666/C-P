@@ -1,290 +1,256 @@
-import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import * as THREE from 'three'
-import { forgotPassword, login } from '../api.js'
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api, setAuth } from "../api";
+import { Toast } from "../components/Toast";
+import { useCourse } from "../context/CourseContext";
 
-function ThreeLoginVisual() {
-  const mountRef = useRef(null)
-
-  useEffect(() => {
-    const el = mountRef.current
-    if (!el) return
-
-    const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 1000)
-    camera.position.z = 6
-
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    renderer.setSize(window.innerWidth, window.innerHeight)
-    renderer.setClearColor(0x000000, 0)
-    el.appendChild(renderer.domElement)
-
-    // Cosmic academic node constellation
-    const COUNT = 2200
-    const geo = new THREE.BufferGeometry()
-    const pos = new Float32Array(COUNT * 3)
-    const col = new Float32Array(COUNT * 3)
-
-    for (let i = 0; i < COUNT; i++) {
-      pos[i * 3]     = (Math.random() - 0.5) * 26
-      pos[i * 3 + 1] = (Math.random() - 0.5) * 26
-      pos[i * 3 + 2] = (Math.random() - 0.5) * 24
-
-      // Deep emerald and golden amber spectrum
-      const isGold = Math.random() < 0.15
-      if (isGold) {
-        col[i * 3] = 0.85; col[i * 3 + 1] = 0.65; col[i * 3 + 2] = 0.2
-      } else {
-        col[i * 3] = 0.16; col[i * 3 + 1] = 0.45 + Math.random() * 0.3; col[i * 3 + 2] = 0.32
-      }
-    }
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
-
-    const mat = new THREE.PointsMaterial({
-      size: 0.07,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85
-    })
-    const points = new THREE.Points(geo, mat)
-    scene.add(points)
-
-    // Interactive 3D Wireframe Rings
-    const torusGeo = new THREE.TorusGeometry(1.8, 0.05, 16, 120)
-    const torusMat = new THREE.MeshBasicMaterial({ color: 0x40916c, transparent: true, opacity: 0.28, wireframe: true })
-    const torus = new THREE.Mesh(torusGeo, torusMat)
-    scene.add(torus)
-
-    const torus2Geo = new THREE.TorusGeometry(2.6, 0.03, 16, 140)
-    const torus2Mat = new THREE.MeshBasicMaterial({ color: 0x52b788, transparent: true, opacity: 0.18, wireframe: true })
-    const torus2 = new THREE.Mesh(torus2Geo, torus2Mat)
-    scene.add(torus2)
-
-    // Central core icosahedron
-    const icoGeo = new THREE.IcosahedronGeometry(0.85, 1)
-    const icoMat = new THREE.MeshBasicMaterial({ color: 0x74c69d, transparent: true, opacity: 0.2, wireframe: true })
-    const ico = new THREE.Mesh(icoGeo, icoMat)
-    scene.add(ico)
-
-    let mouse = { x: 0, y: 0 }
-    const onMove = (e) => {
-      mouse.x = (e.clientX / window.innerWidth - 0.5) * 2
-      mouse.y = -(e.clientY / window.innerHeight - 0.5) * 2
-    }
-    window.addEventListener('mousemove', onMove)
-
-    let reqId
-    let t = 0
-    const animate = () => {
-      reqId = requestAnimationFrame(animate)
-      t += 0.005
-
-      points.rotation.y += 0.0006
-      points.rotation.x += 0.0003
-
-      torus.rotation.x = Math.sin(t * 0.6) * 0.4 + mouse.y * 0.2
-      torus.rotation.y = t * 0.4 + mouse.x * 0.2
-
-      torus2.rotation.x = Math.cos(t * 0.4) * 0.5 - mouse.y * 0.15
-      torus2.rotation.y = -t * 0.3 + mouse.x * 0.15
-
-      ico.rotation.y = t * 0.7
-      ico.rotation.z = Math.sin(t * 0.5) * 0.3
-
-      camera.position.x += (mouse.x * 0.6 - camera.position.x) * 0.04
-      camera.position.y += (mouse.y * 0.6 - camera.position.y) * 0.04
-      renderer.render(scene, camera)
-    }
-    animate()
-
-    const onResize = () => {
-      camera.aspect = window.innerWidth / window.innerHeight
-      camera.updateProjectionMatrix()
-      renderer.setSize(window.innerWidth, window.innerHeight)
-    }
-    window.addEventListener('resize', onResize)
-
-    return () => {
-      cancelAnimationFrame(reqId)
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('resize', onResize)
-      renderer.dispose()
-      if (el.contains(renderer.domElement)) el.removeChild(renderer.domElement)
-    }
-  }, [])
-
-  return <div ref={mountRef} className="absolute inset-0 pointer-events-none" />
-}
+const DEMO_ACCOUNTS = [
+  { label: "HOD / Admin", email: "hod@college.edu", pw: "admin123", role: "Department Head", badge: "pill-lilac" },
+  { label: "Prof. Meera", email: "meera@college.edu", pw: "faculty123", role: "CS301 Faculty", badge: "pill-green" },
+  { label: "Prof. Ravi", email: "ravi@college.edu", pw: "faculty123", role: "CS302 Faculty", badge: "pill-green" },
+  { label: "Asha Rao", email: "asha@college.edu", pw: "student123", role: "1XX23CS001 Student", badge: "pill-amber" },
+];
 
 export default function Login() {
-  const navigate = useNavigate()
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [err, setErr] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [forgotOpen, setForgotOpen] = useState(false)
-  const [forgotEmail, setForgotEmail] = useState('')
-  const [forgotReason, setForgotReason] = useState('')
-  const [forgotMsg, setForgotMsg] = useState('')
+  const navigate = useNavigate();
+  const { refreshCourses } = useCourse();
+  const [mode, setMode] = useState("signin"); // signin | invite | forgot
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPw, setShowPw] = useState(false);
+  const [token, setToken] = useState("");
+  const [reason, setReason] = useState("");
+  const [imgOk, setImgOk] = useState(true);
+  const [toast, setToast] = useState({ msg: "", type: "success" });
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault()
-    setErr('')
-    setLoading(true)
+  const handleSignIn = async (e) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
     try {
-      const user = await login(email, password)
-      navigate(user.role === 'student' ? '/student' : '/dashboard')
-    } catch (ex) {
-      setErr(ex.message || 'Login failed')
+      const res = await api("/auth/login", { method: "POST", body: { email, password } });
+      setAuth(res.token, res.user);
+      if (res.user.role !== "student") await refreshCourses();
+      navigate(res.user.role === "student" ? "/student" : "/dashboard");
+    } catch (err) {
+      setError(err.message);
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }
+  };
+
+  const handleAcceptInvite = async (e) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      const res = await api("/invitations/accept", { method: "POST", body: { token, password } });
+      setToast({ msg: `Activated ${res.email} (${res.role}). Sign in now.`, type: "success" });
+      setEmail(res.email);
+      setMode("signin");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgot = async (e) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      await api("/auth/forgot-password", { method: "POST", body: { email, reason } });
+      setToast({ msg: "Password reset queued for HOD approval.", type: "success" });
+      setMode("signin");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
-    <div
-      className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden"
-      style={{
-        background: 'radial-gradient(ellipse at top, #1b4332 0%, #0d2818 45%, #05140c 100%)',
-      }}
-    >
-      <ThreeLoginVisual />
+    <div className="min-h-dvh bg-[var(--bg-canvas)] flex flex-col justify-between">
+      <Toast message={toast.msg} type={toast.type} onClear={() => setToast({ msg: "", type: "success" })} />
 
-      {/* Floating 3D-styled glass card */}
-      <div
-        className="relative z-10 w-full max-w-md page-enter"
-        style={{
-          background: 'rgba(255, 255, 255, 0.08)',
-          backdropFilter: 'blur(24px)',
-          WebkitBackdropFilter: 'blur(24px)',
-          border: '1px solid rgba(255, 255, 255, 0.16)',
-          borderRadius: '20px',
-          padding: '2.75rem 2.25rem',
-          boxShadow: '0 30px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.2)',
-        }}
-      >
-        {/* Brand header */}
-        <div className="flex flex-col items-center mb-8">
-          <div
-            className="w-16 h-16 rounded-2xl flex items-center justify-center mb-3 shadow-lg transition-transform hover:scale-105"
-            style={{
-              background: 'linear-gradient(135deg, rgba(64,145,108,0.7) 0%, rgba(45,106,79,0.9) 100%)',
-              border: '1px solid rgba(116,198,157,0.6)',
-              boxShadow: '0 8px 24px rgba(45,106,79,0.4)',
-            }}
-          >
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#d8f3dc" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
-              <path d="M6 12v5c3 3 9 3 12 0v-5" />
-            </svg>
+      <div className="max-w-6xl w-full mx-auto px-4 py-8 sm:py-12 flex-1 grid lg:grid-cols-12 gap-8 items-center">
+        {/* Left: Higgsfield-inspired layered porcelain editorial hero */}
+        <div className="lg:col-span-7 space-y-6 animate-reveal">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-full bg-[var(--ink)] text-white flex items-center justify-center font-serif-display text-lg">
+              *
+            </span>
+            <span className="font-serif-display font-semibold text-xl tracking-tight">FacultyFlow</span>
+            <span className="pill pill-neutral font-mono ml-2">v2.0 Early-Warning Ops</span>
           </div>
-          <h1 className="text-3xl font-extrabold text-white tracking-tight">FacultyFlow</h1>
-          <p className="text-xs uppercase tracking-widest mt-1.5 font-semibold text-accent-light opacity-80">
-            Academic Intelligence Platform
-          </p>
+
+          <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-soft)] p-6 sm:p-8 shadow-sm">
+            {imgOk && (
+              <img
+                src="https://images.unsplash.com/photo-1523050854058-8df90110c9f1?auto=format&fit=crop&w=1400&q=80"
+                alt="University academic study hall"
+                onError={() => setImgOk(false)}
+                className="editorial-photo absolute inset-0 w-full h-full object-cover opacity-20 animate-hero-pan pointer-events-none"
+              />
+            )}
+            <div className="relative z-10 space-y-4">
+              <div className="text-xs font-mono uppercase tracking-widest text-[var(--coral)] font-semibold">
+                Capture → Verify → Commit → Care
+              </div>
+              <h1 className="font-serif-display text-4xl sm:text-5xl font-normal text-[var(--ink)] leading-[1.08]">
+                Academic clarity without noise.
+              </h1>
+              <p className="text-sm sm:text-base text-[var(--ink-body)] max-w-xl leading-relaxed text-pretty">
+                Reconcile period attendance against verified rosters, resolve ambiguous USNs before commit, compute explainable recovery math, and keep parents & students informed with human approval.
+              </p>
+
+              {/* Claude Code style clean sample terminal block */}
+              <div className="claude-terminal p-3.5 text-xs leading-relaxed">
+                <div className="text-[#a09d96] mb-1">$ facultyflow import --session CS301-P2 --verify</div>
+                <div>
+                  <span className="text-[#5db872]">✓ 11 matched</span> •{" "}
+                  <span className="text-[#e8a55a]">1 ambiguous resolved (021 → 1XX23CS021)</span> •{" "}
+                  <span className="text-[#cc785c]">Audit trail locked</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 1-Click Synthetic Demo Quick-Fill */}
+          <div className="space-y-2">
+            <div className="text-xs font-mono uppercase tracking-wider text-[var(--muted)]">
+              Demo Accounts (Click to Fill Form)
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {DEMO_ACCOUNTS.map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  onClick={() => {
+                    setMode("signin");
+                    setEmail(acc.email);
+                    setPassword(acc.pw);
+                    setError("");
+                  }}
+                  className="editorial-card editorial-card-interactive p-3 text-left"
+                >
+                  <span className={`pill ${acc.badge} !text-[10px] mb-1.5`}>{acc.role}</span>
+                  <div className="font-semibold text-xs text-[var(--ink)]">{acc.label}</div>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
-        {/* Login form (Demo credentials block removed as requested) */}
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-          <div>
-            <label className="block text-xs font-semibold mb-1.5 uppercase tracking-wider text-white opacity-80">
-              Email Address
-            </label>
-            <input
-              type="email"
-              className="w-full text-sm rounded-lg px-3.5 py-2.5 outline-none text-white transition-all focus:border-accent-2"
-              style={{
-                background: 'rgba(255, 255, 255, 0.08)',
-                border: '1.5px solid rgba(255, 255, 255, 0.16)',
-              }}
-              placeholder="e.g. name@college.edu"
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              required
-              autoFocus
-            />
+        {/* Right: Clean Claude x Figma Porcelain Sign-In Card */}
+        <div className="lg:col-span-5 editorial-card p-6 sm:p-8 space-y-5 animate-reveal">
+          <div className="flex gap-1.5 p-1 rounded-full bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium">
+            {[
+              { id: "signin", label: "Sign In" },
+              { id: "invite", label: "Accept Invite" },
+              { id: "forgot", label: "Reset Access" },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setMode(t.id);
+                  setError("");
+                }}
+                className={`flex-1 py-2 px-3 rounded-full transition-colors ${
+                  mode === t.id ? "bg-[var(--ink)] text-white font-semibold" : "text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold mb-1.5 uppercase tracking-wider text-white opacity-80">
-              Password
-            </label>
-            <input
-              type="password"
-              className="w-full text-sm rounded-lg px-3.5 py-2.5 outline-none text-white transition-all focus:border-accent-2"
-              style={{
-                background: 'rgba(255, 255, 255, 0.08)',
-                border: '1.5px solid rgba(255, 255, 255, 0.16)',
-              }}
-              placeholder="••••••••"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              required
-            />
-          </div>
-
-          {err && (
-            <div
-              className="text-xs rounded-lg px-3.5 py-2.5 mt-1 border"
-              style={{
-                background: 'rgba(192, 57, 43, 0.25)',
-                color: '#fca5a5',
-                borderColor: 'rgba(192, 57, 43, 0.45)',
-              }}
-            >
-              {err}
+          {error && (
+            <div className="p-3 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] text-xs font-medium">
+              {error}
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full mt-2 py-3 rounded-lg font-semibold text-sm text-white transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md hover:shadow-lg active:scale-[0.99]"
-            style={{
-              background: 'linear-gradient(135deg, #2d6a4f 0%, #40916c 100%)',
-              border: '1px solid rgba(116, 198, 157, 0.3)',
-            }}
-          >
-            {loading ? <span className="spinner" /> : 'Sign In to FacultyFlow →'}
-          </button>
-        </form>
+          {mode === "signin" && (
+            <form onSubmit={handleSignIn} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold mb-1.5 text-[var(--ink-body)]">Institutional Email</label>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="field-input"
+                  placeholder="meera@college.edu"
+                />
+              </div>
 
-        <div className="mt-6 text-center text-xs text-white opacity-40">
-          AI drafts; the teacher always decides.
+              <div>
+                <label className="block text-xs font-semibold mb-1.5 text-[var(--ink-body)]">Password</label>
+                <div className="relative">
+                  <input
+                    type={showPw ? "text" : "password"}
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="field-input pr-16"
+                    placeholder="••••••••"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPw((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    {showPw ? "Hide" : "Show"}
+                  </button>
+                </div>
+              </div>
+
+              <button type="submit" disabled={loading} className="btn-coral w-full">
+                {loading ? "Signing in..." : "Continue to Workspace"}
+              </button>
+            </form>
+          )}
+
+          {mode === "invite" && (
+            <form onSubmit={handleAcceptInvite} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">Single-Use 24h Token (from HOD)</label>
+                <input required value={token} onChange={(e) => setToken(e.target.value)} className="field-input font-mono" placeholder="Paste activation token" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">Set Password (min 6 chars)</label>
+                <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} className="field-input" />
+              </div>
+              <button type="submit" disabled={loading} className="btn-ink w-full">
+                {loading ? "Activating..." : "Activate Account"}
+              </button>
+            </form>
+          )}
+
+          {mode === "forgot" && (
+            <form onSubmit={handleForgot} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">Registered Email</label>
+                <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="field-input" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">Reason for HOD Queue</label>
+                <input required value={reason} onChange={(e) => setReason(e.target.value)} className="field-input" placeholder="Need password reset" />
+              </div>
+              <button type="submit" disabled={loading} className="btn-ink w-full">
+                Submit Reset Request
+              </button>
+            </form>
+          )}
         </div>
-        <button type="button" onClick={() => setForgotOpen(true)}
-          className="mt-3 w-full text-xs text-accent-light hover:text-white">
-          Forgot password? Request help from the HOD
-        </button>
       </div>
-      {forgotOpen && (
-        <div className="modal-backdrop z-50" onClick={e => e.target === e.currentTarget && setForgotOpen(false)}>
-          <form className="modal-box flex flex-col gap-3"
-            onSubmit={async e => {
-              e.preventDefault()
-              setForgotMsg('')
-              try {
-                await forgotPassword({ email: forgotEmail, reason: forgotReason })
-                setForgotMsg('Request submitted. The HOD/Admin can resolve it.')
-              } catch (ex) {
-                setForgotMsg(ex.message)
-              }
-            }}>
-            <h2 className="font-bold text-lg text-text">Password help request</h2>
-            <input className="inp" type="email" required value={forgotEmail}
-              onChange={e => setForgotEmail(e.target.value)} placeholder="Registered email" />
-            <textarea className="inp" rows={3} value={forgotReason}
-              onChange={e => setForgotReason(e.target.value)} placeholder="Optional reason" />
-            {forgotMsg && <div className="text-sm text-accent">{forgotMsg}</div>}
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn-ghost" onClick={() => setForgotOpen(false)}>Close</button>
-              <button type="submit" className="btn">Send request</button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
-  )
+  );
 }

@@ -5,7 +5,10 @@ import random
 
 from .auth import hash_password
 from .database import Base, SessionLocal, engine
-from .models import Attendance, Course, Mark, Student, User
+from .models import (
+    Attendance, ClassSession, Course, CourseOffering, GuardianLink, Mark,
+    PolicySetting, Student, TimetableSlot, User,
+)
 
 NAMES = ["Asha Rao", "Bharat Kumar", "Chitra Nair", "Deepak Shetty", "Esha Patil",
          "Farhan Khan", "Gita Hegde", "Harsh Verma", "Isha Menon", "Jayant Gowda",
@@ -57,6 +60,31 @@ def main():
             obtained = round(min(mx, max(0, mx * (lvl + random.uniform(-0.1, 0.1)))), 1)
             db.add(Mark(student_id=s.student_id, course_id=c1.course_id, assessment_name=an,
                         max_marks=mx, marks_obtained=obtained, is_absent=False))
+    db.flush()
+    # Seed Phase 1-4 Offerings, Policy, 8-period Timetable & Sample Guardians for immediate demo loop
+    off1 = CourseOffering(course_id=c1.course_id, department="CSE", term="2026-Odd", section="A",
+                          faculty_id=fac.user_id, policy_version="v1.0", lab_attendance_rule="single_session")
+    off2 = CourseOffering(course_id=c2.course_id, department="CSE", term="2026-Odd", section="A",
+                          faculty_id=fac2.user_id, policy_version="v1.0", lab_attendance_rule="single_session")
+    db.add_all([off1, off2])
+    db.add(PolicySetting(department="CSE", version="v1.0", source_doc="Phase 0 Institutional Decision Record",
+                         effective_date=dt.date(2026, 8, 1), min_attendance_pct=75.0, cie_cutoff_pct=40.0,
+                         late_weight=1.0, on_duty_counts=True, excused_in_denominator=False,
+                         same_day_lock_hour=23, status="Effective"))
+    db.flush()
+    today = dt.date.today()
+    for wd in range(5):
+        db.add(TimetableSlot(offering_id=off1.offering_id, weekday=wd, period_start=2, period_end=2,
+                             room="CSE-204", default_faculty_id=fac.user_id, is_lab=False))
+        db.add(TimetableSlot(offering_id=off2.offering_id, weekday=wd, period_start=4, period_end=4,
+                             room="CSE-108", default_faculty_id=fac2.user_id, is_lab=False))
+    db.add(ClassSession(offering_id=off1.offering_id, date=today, period_start=2, period_end=2,
+                        actual_faculty_id=fac.user_id, is_lab=False, status="Open", policy_version="v1.0"))
+    first_two = db.query(Student).filter(Student.course_id == c1.course_id).order_by(Student.usn).limit(2).all()
+    for idx, st_row in enumerate(first_two, 1):
+        db.add(GuardianLink(student_id=st_row.student_id, guardian_name=f"Guardian of {st_row.name.split()[0]}",
+                            relationship_type="Parent", phone=f"+91980000010{idx}", verified=True,
+                            opt_in=True, opt_in_source="seeded_demo_consent", digest_mode="eod_digest", allow_marks=False))
     db.commit()
     print("Seeded. Logins:\n  hod@college.edu / admin123\n  meera@college.edu / faculty123\n"
           "  ravi@college.edu / faculty123\n  asha@college.edu / student123")

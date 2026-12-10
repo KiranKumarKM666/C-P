@@ -15,7 +15,12 @@ export default function ThreeHoloSphere({ label = 'System Health', value = '98.4
     const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 100)
     camera.position.z = 4.2
 
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true })
+    let renderer
+    try {
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true })
+    } catch {
+      return undefined
+    }
     renderer.setSize(width, height)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.setClearColor(0x000000, 0)
@@ -117,7 +122,7 @@ export default function ThreeHoloSphere({ label = 'System Health', value = '98.4
   }, [])
 
   return (
-    <div className="card flex flex-col items-center justify-between relative overflow-hidden p-4 group">
+    <div className="ff-card flex flex-col items-center justify-between relative overflow-hidden p-4 group">
       <div className="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-text-2 mb-1 z-10">
         <span>{label}</span>
         <span className="flex items-center gap-1 text-accent font-bold">

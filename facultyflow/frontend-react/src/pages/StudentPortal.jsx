@@ -1,339 +1,208 @@
-import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
-import * as THREE from 'three'
-import {
-  Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend
-} from 'chart.js'
-import { Bar } from 'react-chartjs-2'
-import { getStudentAdvisories, clearToken, getUser } from '../api.js'
+import { useEffect, useState } from "react";
+import { BarElement, CategoryScale, Chart as ChartJS, LinearScale, Tooltip } from "chart.js";
+import { Bar } from "react-chartjs-2";
+import { api, downloadBlob } from "../api";
+import { Toast } from "../components/Toast";
 
-ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend)
-
-function calcClassesNeeded(attended, total, target = 75) {
-  if (!total || total === 0) return null
-  const pctNow = (attended / total) * 100
-  if (pctNow >= target) {
-    const canMiss = Math.floor((attended - (target / 100) * total) / (1 - target / 100))
-    return { status: 'above', canMiss: Math.max(0, canMiss), pct: pctNow }
-  }
-  const needed = Math.ceil(((target * total) / 100 - attended) / (1 - target / 100))
-  return { status: 'below', needed: Math.max(0, needed), pct: pctNow }
-}
-
-function Student3DHero() {
-  const mountRef = useRef(null)
-
-  useEffect(() => {
-    const el = mountRef.current
-    if (!el) return
-
-    const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(65, el.clientWidth / el.clientHeight, 0.1, 100)
-    camera.position.z = 4.5
-
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true })
-    renderer.setSize(el.clientWidth, el.clientHeight)
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    renderer.setClearColor(0x000000, 0)
-    el.appendChild(renderer.domElement)
-
-    // Floating DNA-like double ring or orbital node
-    const group = new THREE.Group()
-    scene.add(group)
-
-    const ring1Geo = new THREE.TorusGeometry(1.6, 0.03, 16, 100)
-    const ring1Mat = new THREE.MeshBasicMaterial({ color: 0x52b788, wireframe: true, transparent: true, opacity: 0.35 })
-    const ring1 = new THREE.Mesh(ring1Geo, ring1Mat)
-    group.add(ring1)
-
-    const ring2Geo = new THREE.TorusGeometry(1.2, 0.02, 16, 80)
-    const ring2Mat = new THREE.MeshBasicMaterial({ color: 0x74c69d, wireframe: true, transparent: true, opacity: 0.25 })
-    const ring2 = new THREE.Mesh(ring2Geo, ring2Mat)
-    ring2.rotation.x = Math.PI / 3
-    group.add(ring2)
-
-    const coreGeo = new THREE.OctahedronGeometry(0.5, 0)
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0x40916c, wireframe: true, transparent: true, opacity: 0.5 })
-    const core = new THREE.Mesh(coreGeo, coreMat)
-    group.add(core)
-
-    let reqId
-    let t = 0
-    const animate = () => {
-      reqId = requestAnimationFrame(animate)
-      t += 0.01
-      group.rotation.y = t * 0.4
-      group.rotation.x = Math.sin(t * 0.3) * 0.3
-      core.rotation.z = t * 0.6
-      renderer.render(scene, camera)
-    }
-    animate()
-
-    const onResize = () => {
-      if (!el) return
-      camera.aspect = el.clientWidth / el.clientHeight
-      camera.updateProjectionMatrix()
-      renderer.setSize(el.clientWidth, el.clientHeight)
-    }
-    window.addEventListener('resize', onResize)
-
-    return () => {
-      cancelAnimationFrame(reqId)
-      window.removeEventListener('resize', onResize)
-      renderer.dispose()
-      if (el.contains(renderer.domElement)) el.removeChild(renderer.domElement)
-    }
-  }, [])
-
-  return <div ref={mountRef} className="w-28 h-28 shrink-0" />
-}
+ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip);
 
 export default function StudentPortal() {
-  const navigate = useNavigate()
-  const user = getUser()
-  const [data, setData] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [err, setErr] = useState('')
+  const [courses, setCourses] = useState([]);
+  const [studentMe, setStudentMe] = useState({ courses: [] });
+  const [today, setToday] = useState({ date: "", periods: [] });
+  const [resources, setResources] = useState([]);
+  const [complaints, setComplaints] = useState([]);
+  const [legacyData, setLegacyData] = useState(null);
+
+  const [corrId, setCorrId] = useState("");
+  const [corrStatus, setCorrStatus] = useState("Present");
+  const [corrReason, setCorrReason] = useState("");
+  const [expSessId, setExpSessId] = useState("1");
+  const [expReason, setExpReason] = useState("");
+  const [expFile, setExpFile] = useState(null);
+  const [cmpCategory, setCmpCategory] = useState("studies");
+  const [cmpEscalate, setCmpEscalate] = useState(false);
+  const [cmpDesc, setCmpDesc] = useState("");
+  const [toast, setToast] = useState({ msg: "", type: "success" });
+
+  const loadAll = async () => {
+    const [mc, sme, td, rs, cmps, leg] = await Promise.all([
+      api("/me/courses").catch(() => ({ courses: [] })),
+      api("/student/me").catch(() => ({ courses: [] })),
+      api("/me/today").catch(() => ({ date: "", periods: [] })),
+      api("/resources").catch(() => []),
+      api("/complaints").catch(() => []),
+      api("/student-portal").catch(() => null),
+    ]);
+    setCourses(mc?.courses || []);
+    setStudentMe(sme || { courses: [] });
+    setToday(td || { date: "", periods: [] });
+    setResources(rs || []);
+    setComplaints(cmps || []);
+    setLegacyData(leg);
+  };
 
   useEffect(() => {
-    getStudentAdvisories()
-      .then(setData)
-      .catch(ex => setErr(ex.message))
-      .finally(() => setLoading(false))
-  }, [])
+    loadAll();
+  }, []);
 
-  const handleSignOut = () => {
-    clearToken()
-    navigate('/')
-  }
-
-  const coursesList = data?.courses || (Array.isArray(data) ? data : [])
+  const cieScores = studentMe.courses?.[0]?.cie_scores || [];
 
   return (
-    <div
-      className="min-h-screen relative p-4 sm:p-8"
-      style={{
-        background: 'radial-gradient(ellipse at top, #1b4332 0%, #0d2818 50%, #04120a 100%)',
-      }}
-    >
-      <div className="max-w-4xl mx-auto flex flex-col gap-6 relative z-10 page-enter">
-        {/* Header Bar */}
-        <header
-          className="flex items-center justify-between p-5 rounded-2xl border"
-          style={{
-            background: 'rgba(255, 255, 255, 0.07)',
-            backdropFilter: 'blur(20px)',
-            borderColor: 'rgba(255, 255, 255, 0.14)',
-            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.4)',
-          }}
-        >
-          <div className="flex items-center gap-4">
-            <Student3DHero />
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-black text-white tracking-tight">Student Academic Portal</h1>
-                <span className="badge text-[0.65rem] bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
-                  3D Telemetry
-                </span>
-              </div>
-              <p className="text-xs text-white/60 mt-1">
-                Student Profile: <b className="text-white">{user?.name}</b> · {user?.email}
-              </p>
-            </div>
-          </div>
+    <div className="space-y-6 animate-reveal">
+      <Toast message={toast.msg} type={toast.type} onClear={() => setToast({ msg: "", type: "success" })} />
 
-          <button
-            onClick={handleSignOut}
-            className="btn-ghost btn-sm text-xs text-white/80 hover:text-white border-white/20 hover:bg-white/10"
-          >
-            Sign out
-          </button>
-        </header>
+      <div>
+        <h1 className="font-serif-display text-2xl sm:text-3xl font-normal">My Courses, Recovery Math & Support</h1>
+        <p className="text-xs text-[var(--muted)] mt-0.5">Read-only verified standing under active institutional rules.</p>
+      </div>
 
-        {loading && (
-          <div className="flex justify-center py-24">
-            <div className="spinner w-10 h-10 border-white/30 border-t-emerald-400" />
-          </div>
-        )}
-
-        {err && (
-          <div className="card text-red-300 bg-red-950/40 border-red-800 text-sm p-4">
-            {err}
-          </div>
-        )}
-
-        {coursesList.length === 0 && !loading && (
-          <div
-            className="card text-center py-16 text-white/60"
-            style={{
-              background: 'rgba(255, 255, 255, 0.05)',
-              borderColor: 'rgba(255, 255, 255, 0.1)',
-            }}
-          >
-            <div className="text-4xl mb-2">🎓</div>
-            <div className="font-semibold text-white">No Courses Linked Yet</div>
-            <p className="text-xs mt-1 text-white/50">Your faculty advisor will associate your student email with course sections.</p>
-          </div>
-        )}
-
-        {/* Courses Feed */}
-        {coursesList.map(c => {
-          const attPct = c.attendance_pct != null ? c.attendance_pct : null
-          const attended = c.attended || 0
-          const totalClasses = c.total_classes || 0
-          const prob = calcClassesNeeded(attended, totalClasses, 75)
-
-          const statusColor = attPct == null ? 'text-white/60' :
-                              attPct < 75 ? 'text-red-400' :
-                              attPct <= 85 ? 'text-amber-300' : 'text-emerald-400'
-
-          const barColor = attPct == null ? 'bg-white/20' :
-                           attPct < 75 ? 'bg-red-500' :
-                           attPct <= 85 ? 'bg-amber-500' : 'bg-emerald-500'
-
+      {/* Course Cards First */}
+      <div className="grid md:grid-cols-2 gap-4">
+        {courses.map((c) => {
+          const pct = c.attendance_pct ?? 0;
+          const legacyCourse = studentMe.courses?.find((sc) => sc.course_id === c.course_id);
           return (
-            <div
-              key={c.course_id || c.code}
-              className="p-6 rounded-2xl border flex flex-col gap-5 transition-all hover:border-white/25"
-              style={{
-                background: 'rgba(255, 255, 255, 0.06)',
-                backdropFilter: 'blur(16px)',
-                borderColor: 'rgba(255, 255, 255, 0.12)',
-                boxShadow: '0 12px 36px rgba(0, 0, 0, 0.35)',
-              }}
-            >
-              {/* Course Title Row */}
-              <div className="flex items-start justify-between flex-wrap gap-2 pb-3 border-b border-white/10">
+            <div key={c.offering_id} className="editorial-card p-5 space-y-3">
+              <div className="flex justify-between items-start gap-2">
                 <div>
-                  <h2 className="text-lg font-bold text-white tracking-tight">
-                    {c.course_name || c.course}
-                  </h2>
-                  <span className="text-xs font-mono text-white/50">
-                    {c.course_code || c.code} · Semester {c.semester || 'Current'}
-                  </span>
+                  <span className="font-mono text-xs text-[var(--muted)]">{c.course_code} • Section {c.section}</span>
+                  <h2 className="font-serif-display text-xl font-medium">{c.course_name}</h2>
                 </div>
-
-                <span
-                  className="badge px-3 py-1 text-xs font-bold"
-                  style={{
-                    background: (attPct || 0) < 75 ? 'rgba(192, 57, 43, 0.35)' :
-                                (attPct || 0) <= 85 ? 'rgba(192, 86, 33, 0.35)' : 'rgba(45, 106, 79, 0.45)',
-                    color: (attPct || 0) < 75 ? '#fca5a5' :
-                           (attPct || 0) <= 85 ? '#fed7aa' : '#bbf7d0',
-                    border: '1px solid rgba(255, 255, 255, 0.15)',
-                  }}
-                >
-                  {c.attendance_status || (attPct != null ? (attPct < 75 ? 'Critical' : attPct <= 85 ? 'Advisory' : 'Safe') : 'No Data')}
+                <span className={`pill ${c.risk_level === "Red" ? "pill-red" : c.risk_level === "Green" ? "pill-green" : "pill-amber"}`}>
+                  {c.risk_level}
                 </span>
               </div>
 
-              {/* Attendance & Probability Split */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-white/60">Attendance Rate</span>
-                    <span className={`text-2xl font-black ${statusColor}`}>
-                      {attPct != null ? `${attPct.toFixed(1)}%` : 'No Data'}
-                    </span>
-                  </div>
-
-                  <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-700 ${barColor}`}
-                      style={{ width: `${Math.min(100, attPct || 0)}%` }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs text-white/50">
-                    <span>{attended} attended / {totalClasses} classes conducted</span>
-                    <span>Required: 75%</span>
-                  </div>
-
-                  {/* Mathematical projection statement like before */}
-                  {prob && (
-                    <div
-                      className="mt-1 p-2.5 rounded-lg border text-xs leading-relaxed"
-                      style={{
-                        background: prob.status === 'above' ? 'rgba(45, 106, 79, 0.25)' : 'rgba(192, 57, 43, 0.25)',
-                        borderColor: prob.status === 'above' ? 'rgba(116, 198, 157, 0.3)' : 'rgba(252, 165, 165, 0.3)',
-                        color: prob.status === 'above' ? '#d8f3dc' : '#fecaca',
-                      }}
-                    >
-                      {prob.status === 'above' ? (
-                        <span>✓ You can miss up to <b>{prob.canMiss}</b> more classes and remain above 75%.</span>
-                      ) : (
-                        <span>⚠️ You need to attend <b>{prob.needed}</b> consecutive classes to reach 75%.</span>
-                      )}
-                    </div>
-                  )}
+              {/* Threshold rail */}
+              <div className="space-y-1.5">
+                <div className="relative h-2.5 rounded-full bg-[var(--bg-card-tint)] overflow-hidden">
+                  <div className={`h-full rounded-full ${pct >= 75 ? "bg-emerald-600" : "bg-rose-600"}`} style={{ width: `${Math.min(100, pct)}%` }} />
+                  <div className="absolute top-0 bottom-0 w-0.5 bg-[var(--ink)]/50" style={{ left: "75%" }} />
                 </div>
-
-                {/* CIE Score Bars */}
-                {c.cie_scores && c.cie_scores.length > 0 ? (
-                  <div className="flex flex-col gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                      CIE Assessment Breakdown
-                    </span>
-                    <div className="h-28 w-full">
-                      <Bar
-                        data={{
-                          labels: c.cie_scores.map(s => s.assessment_name),
-                          datasets: [{
-                            label: '% Score',
-                            data: c.cie_scores.map(s => s.pct),
-                            backgroundColor: c.cie_scores.map(s => s.pct < 40 ? '#ef4444' : '#52b788'),
-                            borderRadius: 6,
-                          }]
-                        }}
-                        options={{
-                          responsive: true,
-                          maintainAspectRatio: false,
-                          plugins: { legend: { display: false } },
-                          scales: {
-                            y: { min: 0, max: 100, ticks: { stepSize: 50, color: 'rgba(255,255,255,0.4)', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.08)' } },
-                            x: { ticks: { color: 'rgba(255,255,255,0.6)', font: { size: 9 } }, grid: { display: false } }
-                          }
-                        }}
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-4 rounded-xl border border-white/10 bg-white/5 flex items-center justify-center text-xs text-white/40">
-                    No CIE assessments recorded yet for this course.
-                  </div>
-                )}
+                <div className="text-xs font-medium">{c.plain_language}</div>
+                <div className="text-xs text-[var(--muted)]">
+                  Target ({c.policy?.min_attendance_pct}%): <strong>{c.recovery?.explanation}</strong>
+                </div>
               </div>
 
-              {/* Approved Faculty Advisories */}
-              {c.advisories && c.advisories.length > 0 && (
-                <div className="mt-2 pt-3 border-t border-white/10 flex flex-col gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent-light">
-                    <span>💬 Faculty Guidance & Approved Messages</span>
-                  </div>
-                  {c.advisories.map((a, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3.5 rounded-xl border text-xs leading-relaxed"
-                      style={{
-                        background: 'rgba(255, 255, 255, 0.08)',
-                        borderColor: 'rgba(255, 255, 255, 0.15)',
-                        color: 'rgba(255, 255, 255, 0.9)',
-                      }}
-                    >
-                      <p>{a.final_message || a.message}</p>
-                      {a.approved_at && (
-                        <span className="block mt-1 text-[0.68rem] text-white/40">
-                          Approved: {new Date(a.approved_at).toLocaleDateString()}
-                        </span>
-                      )}
-                    </div>
+              {c.reasons?.length > 0 && <div className="text-xs text-[var(--cream-warn-ink)]">Flags: {c.reasons.join(" • ")}</div>}
+
+              {legacyCourse?.advisories?.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-[var(--border)]">
+                  <div className="text-xs font-semibold text-[var(--mint-ink)]">Faculty-Approved Advisories:</div>
+                  {legacyCourse.advisories.map((ad) => (
+                    <div key={ad.advisory_id} className="p-2.5 rounded-xl bg-[var(--mint-bg)] text-xs whitespace-pre-wrap">{ad.final_message}</div>
                   ))}
                 </div>
               )}
             </div>
-          )
+          );
         })}
       </div>
+
+      {/* CIE Scores Chart */}
+      {cieScores.length > 0 && (
+        <div className="editorial-card p-5">
+          <div className="font-serif-display text-lg font-medium mb-3">Published CIE Assessment Breakdown (%)</div>
+          <div className="h-44">
+            <Bar
+              data={{
+                labels: cieScores.map((s) => s.assessment_name),
+                datasets: [{ label: "Score %", data: cieScores.map((s) => s.pct), backgroundColor: "#cc785c", borderRadius: 6 }],
+              }}
+              options={{ maintainAspectRatio: false, scales: { y: { min: 0, max: 100 } }, plugins: { legend: { display: false } } }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Support & Resource Cards */}
+      <div className="grid lg:grid-cols-3 gap-5 text-xs">
+        <div className="editorial-card p-5 space-y-3">
+          <div className="font-serif-display text-lg font-medium">Request Correction & Proof</div>
+          <form onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await api(`/attendance/${corrId}/correction-requests`, { method: "POST", body: { requested_status: corrStatus, reason: corrReason } });
+              setCorrId(""); setCorrReason(""); setToast({ msg: "Submitted to HOD Inbox.", type: "success" });
+            } catch (e2) { setToast({ msg: e2.message, type: "error" }); }
+          }} className="space-y-2">
+            <input required value={corrId} onChange={(e) => setCorrId(e.target.value)} placeholder="Attendance Record ID" className="field-input font-mono" />
+            <select value={corrStatus} onChange={(e) => setCorrStatus(e.target.value)} className="field-select">
+              {["Present", "On Duty", "Excused", "Late"].map((s) => <option key={s}>{s}</option>)}
+            </select>
+            <input required value={corrReason} onChange={(e) => setCorrReason(e.target.value)} placeholder="Reason" className="field-input" />
+            <button type="submit" className="btn-coral w-full">Request Correction</button>
+          </form>
+
+          {legacyData?.recent_attendance?.length > 0 && (
+            <div className="pt-2 border-t border-[var(--border)] max-h-32 overflow-y-auto space-y-1">
+              {legacyData.recent_attendance.slice(0, 6).map((a) => (
+                <div key={a.attendance_id} className="editorial-soft px-2.5 py-1.5 flex justify-between">
+                  <span className="font-mono">#{a.attendance_id} • {a.date}</span>
+                  <button type="button" onClick={() => setCorrId(String(a.attendance_id))} className="text-[var(--coral)] underline">{a.status} (Select)</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form onSubmit={async (e) => {
+            e.preventDefault();
+            const fd = new FormData(); fd.append("session_id", expSessId); fd.append("reason", expReason); if (expFile) fd.append("file", expFile);
+            await api("/absence-explanations", { method: "POST", body: fd }).then(() => { setExpReason(""); setExpFile(null); setToast({ msg: "Proof submitted.", type: "success" }); }).catch((e2) => setToast({ msg: e2.message, type: "error" }));
+          }} className="pt-2 border-t border-[var(--border)] space-y-2">
+            <div className="font-semibold">Upload Absence Proof</div>
+            <input required type="number" min={1} value={expSessId} onChange={(e) => setExpSessId(e.target.value)} className="field-input font-mono" placeholder="Session ID" />
+            <input required value={expReason} onChange={(e) => setExpReason(e.target.value)} className="field-input" placeholder="Absence reason" />
+            <input type="file" accept=".pdf,.png,.jpg,.jpeg,.txt" onChange={(e) => setExpFile(e.target.files?.[0] || null)} className="block w-full" />
+            <button type="submit" className="btn-outline w-full">Submit Proof</button>
+          </form>
+        </div>
+
+        <div className="editorial-card p-5 space-y-3">
+          <div className="font-serif-display text-lg font-medium">Notes & PYQs ({resources.length})</div>
+          {resources.map((r) => (
+            <div key={r.resource_id} className="editorial-soft p-3 flex justify-between items-center">
+              <div><strong>{r.title}</strong><div className="text-[var(--muted)]">{r.subject_code} • {r.resource_type}</div></div>
+              <button type="button" onClick={() => downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}.pdf`)} className="btn-outline !min-h-[30px] !py-1 !px-3">Get</button>
+            </div>
+          ))}
+          {resources.length === 0 && <div className="text-[var(--muted)]">No course materials posted yet.</div>}
+          {today.periods?.length > 0 && (
+            <div className="pt-2 border-t border-[var(--border)] space-y-1">
+              <div className="font-semibold">Today's Classes:</div>
+              {today.periods.map((p) => <div key={p.slot_id} className="text-[var(--muted)]">P{p.period}: {p.course_code} ({p.room})</div>)}
+            </div>
+          )}
+        </div>
+
+        <div className="editorial-card p-5 space-y-3">
+          <div className="font-serif-display text-lg font-medium">Private Grievances</div>
+          <p className="text-[var(--muted)]">Strictly isolated from faculty; handled by HOD or escalated to Principal.</p>
+          <form onSubmit={async (e) => {
+            e.preventDefault();
+            const res = await api("/complaints", { method: "POST", body: { category: cmpCategory, escalate_to_principal: cmpEscalate, description: cmpDesc } }).catch((e2) => { setToast({ msg: e2.message, type: "error" }); return null; });
+            if (res) { setCmpDesc(""); setToast({ msg: `Filed ${res.reference_code} → ${res.escalated_to}`, type: "success" }); loadAll(); }
+          }} className="space-y-2">
+            <select value={cmpCategory} onChange={(e) => setCmpCategory(e.target.value)} className="field-select">
+              <option value="studies">Academic / Grading</option><option value="timetable">Timetable</option><option value="facilities">Facilities</option><option value="other">Other</option>
+            </select>
+            <textarea required rows={2} value={cmpDesc} onChange={(e) => setCmpDesc(e.target.value)} placeholder="Describe concern privately..." className="field-textarea" />
+            <label className="flex items-center gap-1.5"><input type="checkbox" checked={cmpEscalate} onChange={(e) => setCmpEscalate(e.target.checked)} /> Escalate above HOD (Principal)</label>
+            <button type="submit" className="btn-outline w-full">Submit Private Complaint</button>
+          </form>
+          <div className="space-y-2 max-h-40 overflow-y-auto pt-2 border-t border-[var(--border)]">
+            {complaints.map((c) => (
+              <div key={c.complaint_id} className="editorial-soft p-2.5 space-y-1">
+                <div className="font-mono font-semibold">{c.reference_code} • {c.status}</div>
+                <div>{c.description}</div>
+                {c.replies?.map((r) => <div key={r.reply_id} className="text-[var(--coral)]">↳ {r.sender_role}: {r.body}</div>)}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
-  )
+  );
 }

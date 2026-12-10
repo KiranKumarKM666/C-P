@@ -1,4 +1,6 @@
+import csv
 import datetime as dt
+import io
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -13,6 +15,63 @@ from ..services.analytics import course_summary
 from ..services.reports import build_report, to_excel, to_pdf
 
 router = APIRouter(tags=["reports"])
+
+
+def _to_csv_bytes(headers: list[str], rows: list[list]) -> bytes:
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(headers)
+    w.writerows(rows)
+    return buf.getvalue().encode("utf-8")
+
+
+@router.get("/reports/deficits.pdf")
+def report_deficits_pdf(course_id: int,
+                        db: Session = Depends(get_db),
+                        user: User = Depends(require_role("faculty", "admin"))):
+    return report(kind="deficit", course_id=course_id, format="pdf", db=db, user=user)
+
+
+@router.get("/reports/attendance.csv")
+def report_attendance_csv(course_id: int,
+                          db: Session = Depends(get_db),
+                          user: User = Depends(require_role("faculty", "admin"))):
+    course = get_course_for_user(db, user, course_id)
+    rep = build_report(db, course, "attendance")
+    name = f"{course.course_code}_attendance_{dt.date.today().isoformat()}.csv"
+    return Response(_to_csv_bytes(rep["headers"], rep["rows"]), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/reports/marks.csv")
+def report_marks_csv(course_id: int,
+                     db: Session = Depends(get_db),
+                     user: User = Depends(require_role("faculty", "admin"))):
+    course = get_course_for_user(db, user, course_id)
+    rep = build_report(db, course, "cie")
+    name = f"{course.course_code}_marks_{dt.date.today().isoformat()}.csv"
+    return Response(_to_csv_bytes(rep["headers"], rep["rows"]), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/reports/audit.csv")
+def report_audit_csv(course_id: int,
+                     db: Session = Depends(get_db),
+                     user: User = Depends(require_role("faculty", "admin"))):
+    course = get_course_for_user(db, user, course_id)
+    att_logs = db.query(AttendanceAuditLog, Student).join(Student, Student.student_id == AttendanceAuditLog.student_id).filter(AttendanceAuditLog.course_id == course.course_id).all()
+    mark_logs = db.query(MarksAuditLog, Student).join(Student, Student.student_id == MarksAuditLog.student_id).filter(MarksAuditLog.course_id == course.course_id).all()
+    rows = [
+        ["Attendance", s.usn, s.name, f"{l.old_status} -> {l.new_status}", l.reason, l.editor_name, str(l.created_at)]
+        for l, s in att_logs
+    ] + [
+        [f"Marks ({l.assessment_name})", s.usn, s.name, f"{l.old_marks} -> {l.new_marks}", l.reason, l.editor_name, str(l.created_at)]
+        for l, s in mark_logs
+    ]
+    name = f"{course.course_code}_audit_{dt.date.today().isoformat()}.csv"
+    return Response(_to_csv_bytes(["Type", "USN", "Student", "Change", "Reason", "Editor", "Timestamp"], rows),
+                    media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/reports/{kind}")
