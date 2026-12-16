@@ -20,8 +20,11 @@ export default function Navbar() {
 
   if (!user) return null;
 
-  const isStaff = user.role === "faculty" || user.role === "admin";
-  const isHod = user.role === "admin";
+  const role = (user.role || "").trim().toLowerCase();
+  const isCredentialAuthorized = (u) =>
+    ["admin", "hod", "faculty"].includes((u?.role || "").trim().toLowerCase());
+  const isStaff = isCredentialAuthorized(user);
+  const isHod = ["admin", "hod"].includes(role);
 
   const links = isStaff
     ? [
@@ -31,9 +34,14 @@ export default function Navbar() {
         { to: "/marks", label: "Marks" },
         { to: "/deficits", label: "Needs Attention" },
         { to: "/reports", label: "Reports" },
+        ...(isCredentialAuthorized(user)
+          ? [{ to: "/credentials", label: "Student Credentials" }]
+          : []),
         ...(isHod ? [{ to: "/admin", label: "Admin" }] : []),
       ]
-    : [{ to: "/student", label: "My Portal" }];
+    : role === "student"
+    ? [{ to: "/student", label: "My Portal" }]
+    : [];
 
   const saveProfile = async (e) => {
     e.preventDefault();

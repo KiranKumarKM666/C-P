@@ -1,7 +1,18 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from sqlalchemy import (Boolean, Column, Date, DateTime, Float, ForeignKey, Index,
-                        Integer, String, Text, UniqueConstraint)
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import relationship
 
 from .database import Base
@@ -68,7 +79,7 @@ class AttendanceAuditLog(Base):
     reason = Column(String(240), nullable=False)
     editor_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
     editor_name = Column(String(100), nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class Mark(Base):
@@ -101,7 +112,7 @@ class MarksAuditLog(Base):
     editor_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
     editor_name = Column(String(100), nullable=False)
     approved_by_name = Column(String(100))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class CorrectionRequest(Base):
@@ -119,7 +130,7 @@ class CorrectionRequest(Base):
     requested_by_name = Column(String(100), nullable=False)
     reviewed_by_name = Column(String(100))
     review_note = Column(String(240))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
     reviewed_at = Column(DateTime)
 
 
@@ -141,7 +152,7 @@ class Advisory(Base):
     approved_by = Column(String(100))
     assigned_action = Column(String(240))
     follow_up_completed = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
     approved_at = Column(DateTime)
 
 
@@ -161,8 +172,8 @@ class Intervention(Base):
     outcome = Column(String(60), default="Pending")  # Pending | Attendance improved | No improvement | Escalated
     notes = Column(Text)
     created_by = Column(String(100), nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
+    updated_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class WhatsAppMessage(Base):
@@ -177,7 +188,7 @@ class WhatsAppMessage(Base):
     status = Column(String(20), default="Draft", nullable=False)  # Draft | Approved | Sent | Delivered | Failed
     drafted_by = Column(String(100), nullable=False)
     approved_by = Column(String(100))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
     sent_at = Column(DateTime)
 
 
@@ -187,7 +198,7 @@ class PasswordResetRequest(Base):
     email = Column(String(120), nullable=False, index=True)
     reason = Column(String(240))
     status = Column(String(20), default="Pending", nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 # ─── Phase 1–4 Domain Architecture Tables ─────────────────────────────────────
@@ -218,7 +229,7 @@ class AccountInvitation(Base):
     expires_at = Column(DateTime, nullable=False)
     used_at = Column(DateTime)
     created_by = Column(Integer, ForeignKey("users.user_id"))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class EnrollmentRequest(Base):
@@ -232,7 +243,7 @@ class EnrollmentRequest(Base):
     status = Column(String(20), default="Pending", nullable=False)  # Pending | Approved | Rejected
     reviewed_by_id = Column(Integer, ForeignKey("users.user_id"))
     review_note = Column(String(240))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
     reviewed_at = Column(DateTime)
 
 
@@ -263,7 +274,7 @@ class AuditEvent(Base):
     old_value = Column(Text)
     new_value = Column(Text)
     reason = Column(String(240))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class TimetableSlot(Base):
@@ -289,7 +300,7 @@ class ScheduleOverride(Base):
     reason = Column(String(240), nullable=False)
     status = Column(String(20), default="Active", nullable=False)  # Proposed | Accepted | Active | Completed
     approved_by_id = Column(Integer, ForeignKey("users.user_id"))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class ClassSession(Base):
@@ -303,7 +314,7 @@ class ClassSession(Base):
     is_lab = Column(Boolean, default=False, nullable=False)
     status = Column(String(20), default="Open", nullable=False)  # Scheduled | Open | Draft | Committed | Locked | Cancelled
     policy_version = Column(String(30), default="v1.0", nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class AttendanceImport(Base):
@@ -334,7 +345,7 @@ class DelegatedEditPermission(Base):
     reason = Column(String(240), nullable=False)
     status = Column(String(20), default="Granted", nullable=False)  # Granted | Used | Expired | Revoked
     granted_by_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class AttendanceCorrectionRequest(Base):
@@ -351,7 +362,7 @@ class AttendanceCorrectionRequest(Base):
     requested_by_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
     reviewed_by_id = Column(Integer, ForeignKey("users.user_id"))
     review_note = Column(String(240))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
     reviewed_at = Column(DateTime)
 
 
@@ -392,7 +403,7 @@ class CourseResource(Base):
     version = Column(String(20), default="v1", nullable=False)
     is_published = Column(Boolean, default=True, nullable=False)
     uploaded_by_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class AbsenceExplanation(Base):
@@ -405,7 +416,7 @@ class AbsenceExplanation(Base):
     status = Column(String(20), default="Submitted", nullable=False)  # Submitted | Reviewed | Accepted | Declined
     reviewer_note = Column(String(240))
     reviewed_by_id = Column(Integer, ForeignKey("users.user_id"))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class Complaint(Base):
@@ -420,7 +431,7 @@ class Complaint(Base):
     description = Column(Text, nullable=False)
     attachment_path = Column(String(260))
     status = Column(String(20), default="Open", nullable=False)  # Open | In Review | Resolved
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class ComplaintReply(Base):
@@ -430,7 +441,7 @@ class ComplaintReply(Base):
     sender_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
     sender_role = Column(String(20), nullable=False)
     body = Column(Text, nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class GuardianLink(Base):
@@ -458,7 +469,7 @@ class MessageCampaign(Base):
     purpose = Column(String(40), nullable=False)  # attendance | marks | resource | general
     template_name = Column(String(60), nullable=False)
     status = Column(String(20), default="Draft", nullable=False)  # Draft | Approved | Sent
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class MessageDelivery(Base):
@@ -473,7 +484,7 @@ class MessageDelivery(Base):
     skip_reason = Column(String(160))
     provider_message_id = Column(String(120))
     idempotency_key = Column(String(64), unique=True, nullable=False)
-    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
 class MarksImport(Base):
@@ -487,3 +498,50 @@ class MarksImport(Base):
     idempotency_key = Column(String(64), unique=True)
     expires_at = Column(DateTime, nullable=False)
     committed_at = Column(DateTime)
+
+
+# ─── Student Credentials (PoC) Tables ────────────────────────────────────────
+
+class StudentCredentialFolder(Base):
+    __tablename__ = "student_credential_folders"
+    folder_id = Column(Integer, primary_key=True)
+    usn = Column(String(30), unique=True, nullable=False, index=True)
+    roll_number = Column(String(10), nullable=False, index=True)
+    display_name = Column(String(100), nullable=True)
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))
+    credentials = relationship("StudentCredential", back_populates="folder", cascade="all, delete-orphan")
+
+
+class StudentCredential(Base):
+    __tablename__ = "student_credentials"
+    credential_id = Column(Integer, primary_key=True)
+    folder_id = Column(
+        Integer,
+        ForeignKey("student_credential_folders.folder_id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    usn = Column(String(30), nullable=False, index=True)
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="SET NULL"), nullable=True, index=True)
+    category = Column(String(20), nullable=False, index=True)  # aadhaar | photos | documents
+    original_filename = Column(String(255), nullable=False)
+    stored_filename = Column(String(255), nullable=False)
+    file_path = Column(String(500), nullable=False, unique=True)
+    file_type = Column(String(120), nullable=False)
+    file_ext = Column(String(20), nullable=False)
+    file_size = Column(Integer, nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    label = Column(String(160), nullable=True)
+    uploaded_by_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    uploaded_by_name = Column(String(100), nullable=False)
+    uploaded_by_role = Column(String(20), nullable=False)
+    uploaded_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))
+    updated_by_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    updated_by_name = Column(String(100), nullable=True)
+    folder = relationship("StudentCredentialFolder", back_populates="credentials")
+    __table_args__ = (
+        Index("ix_student_credentials_usn_category", "usn", "category"),
+    )

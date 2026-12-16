@@ -196,3 +196,80 @@ class InterventionUpdateIn(BaseModel):
     outcome: Optional[Literal["Pending", "Attendance improved", "No improvement", "Escalated"]] = None
     follow_up_date: Optional[dt.date] = None
     notes: Optional[str] = None
+
+
+class CredentialCountsOut(BaseModel):
+    aadhaar: int = 0
+    photos: int = 0
+    documents: int = 0
+    total: int = 0
+
+
+class CredentialItemOut(BaseModel):
+    credential_id: int
+    usn: str
+    student_id: int | None = None
+    category: Literal["aadhaar", "photos", "documents"]
+    original_filename: str
+    stored_filename: str
+    file_path: str
+    file_type: str
+    mime_type: str
+    file_ext: str
+    file_size: int
+    sha256: str
+    label: str | None = None
+    uploaded_at: str
+    uploaded_by_id: int | None = None
+    uploaded_by_name: str
+    uploaded_by_role: str
+    updated_at: str
+    updated_by_name: str | None = None
+    download_url: str
+    view_url: str
+
+
+class CredentialFolderSummaryOut(BaseModel):
+    usn: str
+    roll_number: str
+    student_name: str | None = None
+    student_id: int | None = None
+    counts: CredentialCountsOut
+    last_uploaded_at: str | None = None
+
+
+class CredentialFolderListOut(BaseModel):
+    prefix: str
+    range_start: str
+    range_end: str
+    total_folders: int
+    folders: list[CredentialFolderSummaryOut]
+
+
+class CredentialStoragePathsOut(BaseModel):
+    aadhaar: str
+    photos: str
+    documents: str
+
+
+class CredentialSectionsOut(BaseModel):
+    aadhaar: list[CredentialItemOut]
+    photos: list[CredentialItemOut]
+    documents: list[CredentialItemOut]
+
+
+class CredentialFolderDetailOut(BaseModel):
+    usn: str
+    roll_number: str
+    student_name: str | None = None
+    student_id: int | None = None
+    storage_paths: CredentialStoragePathsOut
+    counts: CredentialCountsOut
+    sections: CredentialSectionsOut
+
+
+class CredentialDeleteOut(BaseModel):
+    deleted: bool
+    credential_id: int
+    usn: str
+    category: str

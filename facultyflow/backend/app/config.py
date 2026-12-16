@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -38,3 +40,17 @@ SETTINGS = {
     "cie_cutoff": 40.0,       # CIE % below this -> low marks
     "drop_points": 20.0,      # fall of more than this between assessments
 }
+
+# Student Credentials (PoC) configuration
+CREDENTIALS_USN_PREFIX = (os.getenv("CREDENTIALS_USN_PREFIX", "3BR25AI").strip().upper() or "3BR25AI")
+_DEFAULT_CREDENTIALS_DIR = Path(__file__).resolve().parents[1] / "private_uploads" / "student_credentials"
+_raw_credentials_dir = os.getenv("STUDENT_CREDENTIALS_DIR", "").strip()
+STUDENT_CREDENTIALS_DIR = Path(_raw_credentials_dir) if _raw_credentials_dir else _DEFAULT_CREDENTIALS_DIR
+CREDENTIALS_BASE_DIR = STUDENT_CREDENTIALS_DIR
+
+_raw_max_cred_bytes = os.getenv("MAX_CREDENTIAL_FILE_BYTES", "").strip()
+try:
+    _parsed_max_cred_bytes = int(_raw_max_cred_bytes) if _raw_max_cred_bytes else 5 * 1024 * 1024
+except ValueError:
+    _parsed_max_cred_bytes = 5 * 1024 * 1024
+MAX_CREDENTIAL_FILE_BYTES = min(max(1, _parsed_max_cred_bytes), 10 * 1024 * 1024)

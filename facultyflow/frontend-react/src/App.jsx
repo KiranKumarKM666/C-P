@@ -9,6 +9,7 @@ import Attendance from "./pages/Attendance";
 import Dashboard from "./pages/Dashboard";
 import Governance from "./pages/Governance";
 import Login from "./pages/Login";
+import StudentCredentials from "./pages/StudentCredentials";
 import StudentPortal from "./pages/StudentPortal";
 
 class ErrorBoundary extends Component {
@@ -44,7 +45,7 @@ class ErrorBoundary extends Component {
   }
 }
 
-function ProtectedLayout({ children, staffOnly = false }) {
+function ProtectedLayout({ children, staffOnly = false, allowedRoles = null }) {
   const navigate = useNavigate();
   const token = getToken();
   const [verifiedUser, setVerifiedUser] = useState(() => getUser());
@@ -69,7 +70,35 @@ function ProtectedLayout({ children, staffOnly = false }) {
   }, [token, navigate]);
 
   if (!token || !verifiedUser) return <Navigate to="/login" replace />;
-  if (staffOnly && verifiedUser.role === "student") return <Navigate to="/student" replace />;
+
+  const role = (verifiedUser.role || "").trim().toLowerCase();
+  const effectiveRoles = allowedRoles || (staffOnly ? ["admin", "hod", "faculty"] : null);
+  const isAllowed = !effectiveRoles || effectiveRoles.some((r) => r.toLowerCase() === role);
+
+  if (!isAllowed) {
+    if (role === "student") return <Navigate to="/student" replace />;
+    return (
+      <div className="min-h-dvh flex items-center justify-center p-6 bg-[var(--bg-canvas)] text-[var(--ink)]">
+        <div role="alert" className="editorial-card p-6 max-w-md w-full space-y-3">
+          <span className="pill pill-red">Access Denied</span>
+          <h1 className="font-serif-display font-semibold text-xl">Restricted Section</h1>
+          <p className="text-xs text-[var(--muted)] leading-relaxed">
+            Your current role (<span className="font-mono font-semibold">{verifiedUser.role || "unknown"}</span>) does not have permission to access this page.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              clearAuth();
+              navigate("/login", { replace: true });
+            }}
+            className="btn-ink text-xs"
+          >
+            Return to Sign In
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)]">
@@ -84,7 +113,10 @@ function DefaultRedirect() {
   const token = getToken();
   const user = getUser();
   if (!token || !user) return <Navigate to="/login" replace />;
-  return <Navigate to={user.role === "student" ? "/student" : "/dashboard"} replace />;
+  const role = (user.role || "").trim().toLowerCase();
+  if (role === "student") return <Navigate to="/student" replace />;
+  if (["admin", "hod", "faculty"].includes(role)) return <Navigate to="/dashboard" replace />;
+  return <Navigate to="/login" replace />;
 }
 
 export default function App() {
@@ -103,6 +135,14 @@ export default function App() {
           <Route path="/students" element={<ProtectedLayout staffOnly><Governance defaultTab="roster" /></ProtectedLayout>} />
           <Route path="/reports" element={<ProtectedLayout staffOnly><Governance defaultTab="reports" /></ProtectedLayout>} />
           <Route path="/admin" element={<ProtectedLayout staffOnly><Governance defaultTab="inbox" /></ProtectedLayout>} />
+          <Route
+            path="/credentials"
+            element={
+              <ProtectedLayout allowedRoles={["admin", "hod", "faculty"]}>
+                <StudentCredentials />
+              </ProtectedLayout>
+            }
+          />
           <Route path="/student" element={<ProtectedLayout><StudentPortal /></ProtectedLayout>} />
           <Route path="*" element={<DefaultRedirect />} />
         </Routes>
