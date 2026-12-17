@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, downloadBlob, downloadErrorsCsv } from "../api";
 import { Toast } from "../components/Toast";
@@ -42,6 +42,15 @@ export default function Attendance() {
   const [quickAbsentText, setQuickAbsentText] = useState("");
   const [quickCheck, setQuickCheck] = useState(null);
   const [quickSaving, setQuickSaving] = useState(false);
+  const [statusOverrides, setStatusOverrides] = useState({});
+  const [scanResolutions, setScanResolutions] = useState({});
+  const [scanResult, setScanResult] = useState(null);
+  const [scanError, setScanError] = useState("");
+  const [scanLoading, setScanLoading] = useState(false);
+  const [scanFileName, setScanFileName] = useState("");
+
+  const bulkFileInputRef = useRef(null);
+  const quickFileInputRef = useRef(null);
 
   // Quick Enroll Modal right inside Attendance
   const [addOpen, setAddOpen] = useState(false);
@@ -63,7 +72,7 @@ export default function Attendance() {
     const [stus, sumRows, recs, logs, exps] = await Promise.all([
       api(`/courses/${selectedCourseId}/students`).catch(() => []),
       api(`/courses/${selectedCourseId}/summary`).catch(() => []),
-      api(`/attendance/records?course_id=${selectedCourseId}&date=${date}`).catch(() => []),
+      api(`/attendance/records?course_id=${selectedCourseId}&date=${date}&period=${Number(period)}`).catch(() => []),
       api(`/attendance/audit-logs?course_id=${selectedCourseId}`).catch(() => []),
       api(`/absence-explanations?course_id=${selectedCourseId}`).catch(() => []),
     ]);
@@ -86,7 +95,27 @@ export default function Attendance() {
 
   useEffect(() => {
     loadAll();
-  }, [selectedCourseId, date]);
+  }, [selectedCourseId, date, period]);
+
+  useEffect(() => {
+    setFile(null);
+    setRawText("");
+    setSession(null);
+    setPreview(null);
+    setSheetPreview(null);
+    setResolutions({});
+    setCompleteListConfirmed(false);
+    setQuickPresentText("");
+    setQuickAbsentText("");
+    setQuickCheck(null);
+    setStatusOverrides({});
+    setScanResolutions({});
+    setScanResult(null);
+    setScanError("");
+    setScanFileName("");
+    if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
+    if (quickFileInputRef.current) quickFileInputRef.current.value = "";
+  }, [selectedCourseId]);
 
   const handleSaveRollCall = async () => {
     try {
@@ -97,7 +126,7 @@ export default function Attendance() {
       }));
       const res = await api("/attendance", {
         method: "POST",
-        body: { course_id: selectedCourseId, date, records: payload },
+        body: { course_id: selectedCourseId, date, period: Number(period), records: payload },
       });
       setToast({ msg: `Saved ${res.saved} attendance record(s) for ${res.date}.`, type: "success" });
       loadAll();
@@ -134,25 +163,139 @@ export default function Attendance() {
     return s;
   };
 
+  const buildCheckState = (res, currentResolutions = {}) => {
+    const ambiguous = res?.ambiguous || [];
+    const ambTokens = new Set(ambiguous.map((a) => a.token));
+    const pruned = {};
+    for (const [tok, sid] of Object.entries(currentResolutions || {})) {
+      if (ambTokens.has(tok) && sid) pruned[tok] = sid;
+    }
+    return {
+      present_list: res?.present_list || [],
+      absent_list: res?.absent_list || [],
+      unmatched: res?.unmatched || [],
+      duplicates: res?.duplicates || [],
+      conflicts: res?.conflicts || [],
+      ambiguous,
+      summary: res?.summary || {},
+      error: "",
+      prunedResolutions: pruned,
+    };
+  };
+
+  const applyScanResponse = (res) => {
+    setQuickPresentText((res?.present_tokens || []).join(", "));
+    setQuickAbsentText((res?.absent_tokens || []).join(", "));
+    const overrides = {};
+    (res?.present_list || []).forEach((item) => {
+      if (item.usn && item.status && item.status !== "Present") {
+        overrides[item.usn] = item.status;
+      }
+    });
+    setStatusOverrides(overrides);
+    setScanResolutions({});
+    setScanResult(res);
+    setScanError("");
+    setQuickCheck(buildCheckState(res, {}));
+  };
+
+  const runAttendanceScan = async ({ scanFile = null, scanRawText = "" }) => {
+    if (!selectedCourseId) {
+      const msg = "Select an active course first.";
+      setScanError(msg);
+      setToast({ msg, type: "error" });
+      return null;
+    }
+    setScanLoading(true);
+    setScanError("");
+    try {
+      const fd = new FormData();
+      fd.append("course_id", String(selectedCourseId));
+      if (scanFile) {
+        fd.append("file", scanFile);
+      } else if (scanRawText && scanRawText.trim()) {
+        fd.append("raw_text", scanRawText);
+      }
+      const res = await api("/attendance/scan", { method: "POST", body: fd });
+      applyScanResponse(res);
+
+      const errTotal =
+        (res?.unmatched?.length || 0) +
+        (res?.duplicates?.length || 0) +
+        (res?.conflicts?.length || 0) +
+        (res?.ambiguous?.length || 0);
+      if (errTotal > 0) {
+        setToast({
+          msg: `Scanned with ${res.unmatched?.length || 0} unmatched, ${res.duplicates?.length || 0} duplicate, ${res.conflicts?.length || 0} conflict, ${res.ambiguous?.length || 0} ambiguous item(s).`,
+          type: "error",
+        });
+      } else {
+        setToast({
+          msg: `Scanned ${res?.present_list?.length || 0} Present and ${res?.absent_list?.length || 0} Absent.`,
+          type: "success",
+        });
+      }
+      return res;
+    } catch (err) {
+      const msg = err?.message || "Failed to scan attendance file.";
+      setScanError(msg);
+      setToast({ msg, type: "error" });
+      return null;
+    } finally {
+      setScanLoading(false);
+    }
+  };
+
   const handlePreviewSessionUpload = async (e) => {
     e?.preventDefault?.();
     if (!file && !rawText.trim()) {
       return setToast({ msg: "Drop a CSV, Excel, .txt, or Photo file — or paste roll numbers.", type: "error" });
     }
-    try {
-      const s = await ensureSession();
-      const fd = new FormData();
-      if (file) fd.append("file", file);
-      if (rawText.trim()) fd.append("raw_text", rawText);
-      const res = await api(`/sessions/${s.session_id}/attendance-imports/preview`, { method: "POST", body: fd });
-      setPreview(res);
-      setSheetPreview(null);
-      if (res.extracted_text && !rawText.trim()) setRawText(res.extracted_text);
-      setResolutions({});
-      setCompleteListConfirmed(false);
-    } catch (err) {
-      setToast({ msg: err.message, type: "error" });
+    const isImageFile = Boolean(
+      file && (file.type?.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(file.name))
+    );
+    if (isImageFile) {
+      try {
+        const s = await ensureSession();
+        const fd = new FormData();
+        fd.append("file", file);
+        if (rawText.trim()) fd.append("raw_text", rawText);
+        const res = await api(`/sessions/${s.session_id}/attendance-imports/preview`, { method: "POST", body: fd });
+        setPreview(res);
+        setSheetPreview(null);
+        if (res.extracted_text && !rawText.trim()) setRawText(res.extracted_text);
+        setResolutions({});
+        setCompleteListConfirmed(false);
+        if (!res.requires_transcription && Array.isArray(res.rows) && res.rows.length > 0) {
+          const pTokens = [];
+          const aTokens = [];
+          const overrides = {};
+          res.rows.forEach((r) => {
+            if (r.proposed_status === "Absent") {
+              aTokens.push(r.usn);
+            } else {
+              pTokens.push(r.usn);
+              if (r.proposed_status && r.proposed_status !== "Present") {
+                overrides[r.usn] = r.proposed_status;
+              }
+            }
+          });
+          setQuickPresentText(pTokens.join(", "));
+          setQuickAbsentText(aTokens.join(", "));
+          setStatusOverrides(overrides);
+        }
+      } catch (err) {
+        setToast({ msg: err.message, type: "error" });
+      }
+      return;
     }
+
+    setPreview(null);
+    setSheetPreview(null);
+    setResolutions({});
+    setCompleteListConfirmed(false);
+    if (file) setScanFileName(file.name);
+    await runAttendanceScan({ scanFile: file, scanRawText: rawText });
   };
 
   const handlePreviewMultiDateSheet = async () => {
@@ -247,93 +390,103 @@ export default function Attendance() {
     }
   };
 
-  const resolveQuickTokens = (raw) => {
-    const tokens = String(raw || "")
+  const splitQuickTokens = (raw) =>
+    String(raw || "")
       .split(/[\s,;]+/)
       .map((t) => t.trim().toUpperCase())
       .filter(Boolean);
 
-    const matched = [];
-    const unknown = [];
-    const ambiguous = [];
-    const seenIds = new Set();
-
-    for (const tok of tokens) {
-      const exact = students.find((s) => (s.usn || "").toUpperCase() === tok);
-      if (exact) {
-        if (!seenIds.has(exact.student_id)) {
-          seenIds.add(exact.student_id);
-          matched.push({ token: tok, student: exact });
-        }
-        continue;
-      }
-
-      if (/^\d{1,3}$/.test(tok)) {
-        const padded = tok.padStart(3, "0");
-        const candidates = students.filter((s) => (s.usn || "").toUpperCase().endsWith(padded));
-        if (candidates.length === 1) {
-          const st = candidates[0];
-          if (!seenIds.has(st.student_id)) {
-            seenIds.add(st.student_id);
-            matched.push({ token: tok, student: st });
-          }
-          continue;
-        }
-        if (candidates.length > 1) {
-          ambiguous.push(`${tok} (matches ${candidates.map((c) => c.usn).join(", ")})`);
-          continue;
-        }
-      }
-
-      unknown.push(tok);
-    }
-
-    return { matched, unknown, ambiguous };
-  };
-
-  const runQuickCheck = () => {
+  const runQuickCheck = async () => {
+    setScanError("");
     if (!quickPresentText.trim() && !quickAbsentText.trim()) {
       const emptyResult = {
-        present: [],
-        absent: [],
-        unknown: [],
-        ambiguous: [],
+        present_list: [],
+        absent_list: [],
+        unmatched: [],
+        duplicates: [],
         conflicts: [],
+        ambiguous: [],
+        summary: {},
         error: "Enter at least one USN or last 3 roll digits in Present or Absent.",
       };
       setQuickCheck(emptyResult);
       return emptyResult;
     }
+    if (!selectedCourseId) {
+      const noCourse = {
+        present_list: [],
+        absent_list: [],
+        unmatched: [],
+        duplicates: [],
+        conflicts: [],
+        ambiguous: [],
+        summary: {},
+        error: "Select an active course first.",
+      };
+      setQuickCheck(noCourse);
+      return noCourse;
+    }
 
-    const pRes = resolveQuickTokens(quickPresentText);
-    const aRes = resolveQuickTokens(quickAbsentText);
+    const presentTokens = splitQuickTokens(quickPresentText);
+    const absentTokens = splitQuickTokens(quickAbsentText);
+    try {
+      const res = await api("/attendance/verify", {
+        method: "POST",
+        body: {
+          course_id: selectedCourseId,
+          present_tokens: presentTokens,
+          absent_tokens: absentTokens,
+        },
+      });
+      const checkState = buildCheckState(res, scanResolutions);
+      setScanResolutions(checkState.prunedResolutions);
+      setScanResult(res);
+      setQuickCheck(checkState);
+      return checkState;
+    } catch (err) {
+      const msg = err?.message || "Failed to verify USNs.";
+      const errState = {
+        present_list: [],
+        absent_list: [],
+        unmatched: [],
+        duplicates: [],
+        conflicts: [],
+        ambiguous: [],
+        summary: {},
+        error: msg,
+      };
+      setScanError(msg);
+      setQuickCheck(errState);
+      return errState;
+    }
+  };
 
-    const presentIds = new Set(pRes.matched.map((m) => m.student.student_id));
-    const conflicts = aRes.matched
-      .filter((m) => presentIds.has(m.student.student_id))
-      .map((m) => `${m.student.usn} (${m.student.name})`);
-
-    const result = {
-      present: pRes.matched,
-      absent: aRes.matched,
-      unknown: [...pRes.unknown, ...aRes.unknown],
-      ambiguous: [...pRes.ambiguous, ...aRes.ambiguous],
-      conflicts,
-      error: "",
-    };
-    setQuickCheck(result);
-    return result;
+  const handleQuickFileChange = async (e) => {
+    const f = e.target.files?.[0] || null;
+    e.target.value = "";
+    if (!f) return;
+    setScanFileName(f.name);
+    await runAttendanceScan({ scanFile: f });
   };
 
   const handleQuickUpload = async (e) => {
     e?.preventDefault?.();
-    const check = runQuickCheck();
-    if (check.error) {
-      return setToast({ msg: check.error, type: "error" });
+    const check = await runQuickCheck();
+    if (!check || check.error) {
+      return setToast({ msg: check?.error || "Verification failed.", type: "error" });
     }
-    if (check.unknown.length > 0 || check.ambiguous.length > 0 || check.conflicts.length > 0) {
+
+    const unresolvedAmbiguous = (check.ambiguous || []).filter((a) => !scanResolutions[a.token]);
+    if (
+      (check.unmatched?.length || 0) > 0 ||
+      (check.duplicates?.length || 0) > 0 ||
+      (check.conflicts?.length || 0) > 0 ||
+      unresolvedAmbiguous.length > 0
+    ) {
+      const errMsg = "Fix the flagged USN errors, duplicates, or conflicts before uploading attendance.";
+      setScanError(errMsg);
       return setToast({
-        msg: "Fix the flagged USN errors or conflicts before uploading attendance.",
+        msg: errMsg,
         type: "error",
       });
     }
@@ -341,43 +494,50 @@ export default function Attendance() {
       return setToast({ msg: "Select an active course first.", type: "error" });
     }
 
+    const presentTokens = splitQuickTokens(quickPresentText);
+    const absentTokens = splitQuickTokens(quickAbsentText);
+    const validResolutions = {};
+    for (const a of check.ambiguous || []) {
+      if (scanResolutions[a.token]) {
+        validResolutions[a.token] = Number(scanResolutions[a.token]);
+      }
+    }
+
     setQuickSaving(true);
+    setScanError("");
     try {
-      const nextDraft = { ...rollDraft };
-      for (const m of check.present) {
-        nextDraft[m.student.student_id] = {
-          status: "Present",
-          reason: nextDraft[m.student.student_id]?.reason || "",
-        };
-      }
-      for (const m of check.absent) {
-        nextDraft[m.student.student_id] = {
-          status: "Absent",
-          reason: nextDraft[m.student.student_id]?.reason || "",
-        };
-      }
-      setRollDraft(nextDraft);
-
-      const payload = students.map((s) => ({
-        student_id: s.student_id,
-        status: nextDraft[s.student_id]?.status || "Present",
-        reason: nextDraft[s.student_id]?.reason || "",
-      }));
-
-      const res = await api("/attendance", {
+      const res = await api("/attendance/sync", {
         method: "POST",
-        body: { course_id: selectedCourseId, date, records: payload },
+        body: {
+          course_id: selectedCourseId,
+          date,
+          period: Number(period),
+          present_usns: presentTokens,
+          absent_usns: absentTokens,
+          resolutions: validResolutions,
+          status_overrides: statusOverrides,
+        },
       });
       setToast({
-        msg: `Uploaded ${check.present.length} Present and ${check.absent.length} Absent (${res.saved} total saved for ${res.date}).`,
+        msg: `Uploaded ${res.present_saved} Present and ${res.absent_saved} Absent (${res.total_synced} synced for ${res.date} P${res.period}).`,
         type: "success",
       });
       setQuickPresentText("");
       setQuickAbsentText("");
       setQuickCheck(null);
+      setStatusOverrides({});
+      setScanResolutions({});
+      setScanResult(null);
+      setScanError("");
+      setScanFileName("");
+      setFile(null);
+      setRawText("");
+      if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
       loadAll();
     } catch (err) {
-      setToast({ msg: err.message || "Failed to upload attendance.", type: "error" });
+      const msg = err?.message || "Failed to upload attendance.";
+      setScanError(msg);
+      setToast({ msg, type: "error" });
     } finally {
       setQuickSaving(false);
     }
@@ -603,13 +763,17 @@ export default function Attendance() {
 
             <label className="block border-2 border-dashed border-[var(--border-strong)] rounded-xl p-4 text-center cursor-pointer hover:bg-[var(--bg-soft)] transition-colors">
               <input
+                ref={bulkFileInputRef}
                 type="file"
                 accept=".csv,.xlsx,.txt,.png,.jpg,.jpeg,.webp"
                 onChange={(e) => {
                   const f = e.target.files?.[0] || null;
                   setFile(f);
+                  setScanError("");
                   if (f && f.name.toLowerCase().endsWith(".txt")) {
-                    f.text().then((t) => setRawText(t)).catch(() => {});
+                    f.text().then((t) => setRawText(t)).catch(() => setRawText(""));
+                  } else {
+                    setRawText("");
                   }
                 }}
                 className="sr-only"
@@ -640,7 +804,13 @@ export default function Attendance() {
                 <textarea
                   rows={3}
                   value={rawText}
-                  onChange={(e) => setRawText(e.target.value)}
+                  onChange={(e) => {
+                    setRawText(e.target.value);
+                    if (file && !file.type?.startsWith("image/") && !/\.(png|jpe?g|webp)$/i.test(file.name)) {
+                      setFile(null);
+                      if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
+                    }
+                  }}
                   className="w-full bg-transparent text-[#faf9f5] outline-none text-xs resize-none"
                   placeholder={"ABSENT: 021, 034\n005 P / 006 OD"}
                 />
@@ -663,15 +833,50 @@ export default function Attendance() {
             data-testid="quick-present-absent-card"
             className="editorial-card p-4 space-y-3 text-xs"
           >
-            <div>
-              <h2 className="font-serif-display text-base font-medium">Quick Present &amp; Absent Entry</h2>
-              <p className="text-[11px] text-[var(--muted)]">
-                Type last 3 digits (e.g. <span className="font-mono">066, 067</span>) or full USNs (e.g.{" "}
-                <span className="font-mono">3BR25AI066</span>) separated by commas or spaces
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="font-serif-display text-base font-medium">Quick Present &amp; Absent Entry</h2>
+                <p className="text-[11px] text-[var(--muted)]">
+                  Upload <span className="font-mono">.txt/.csv/.xlsx</span> or enter roll digits / USNs separated by commas or spaces
+                </p>
+              </div>
+              <label className="btn-outline !min-h-[30px] !py-1 !px-3 !text-[11px] cursor-pointer shrink-0">
+                <span>{scanLoading ? "Scanning..." : "Scan File (.txt/.csv/.xlsx)"}</span>
+                <input
+                  ref={quickFileInputRef}
+                  data-testid="attendance-file-input"
+                  type="file"
+                  accept=".txt,.csv,.xlsx"
+                  onChange={handleQuickFileChange}
+                  className="sr-only"
+                />
+              </label>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-3">
+            {scanFileName && (
+              <div className="text-[11px] text-[var(--muted)] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-soft)] border border-[var(--border)]">
+                <span className="truncate">
+                  Scanned file: <span className="font-mono font-medium text-[var(--ink)]">{scanFileName}</span>
+                </span>
+                {scanResult?.source_type && (
+                  <span className="pill pill-neutral font-mono !text-[10px] shrink-0">
+                    {scanResult.source_type}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {scanError && (
+              <div
+                role="alert"
+                data-testid="attendance-scan-error"
+                className="p-2.5 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] font-medium"
+              >
+                {scanError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="editorial-soft p-3 space-y-1.5">
                 <label
                   htmlFor="quick-present-input"
@@ -685,8 +890,18 @@ export default function Attendance() {
                   rows={3}
                   value={quickPresentText}
                   onChange={(e) => {
-                    setQuickPresentText(e.target.value);
+                    const nextVal = e.target.value;
+                    setQuickPresentText(nextVal);
                     setQuickCheck(null);
+                    setScanError("");
+                    const tokSet = new Set(splitQuickTokens(nextVal));
+                    setStatusOverrides((prev) => {
+                      const next = {};
+                      for (const [usn, st] of Object.entries(prev)) {
+                        if (tokSet.has(usn.toUpperCase())) next[usn] = st;
+                      }
+                      return next;
+                    });
                   }}
                   placeholder={"066, 067, 068\n3BR25AI070"}
                   className="field-input !min-h-[72px] font-mono !text-xs resize-y"
@@ -708,6 +923,7 @@ export default function Attendance() {
                   onChange={(e) => {
                     setQuickAbsentText(e.target.value);
                     setQuickCheck(null);
+                    setScanError("");
                   }}
                   placeholder={"069, 071\n3BR25AI072"}
                   className="field-input !min-h-[72px] font-mono !text-xs resize-y"
@@ -715,11 +931,23 @@ export default function Attendance() {
               </div>
             </div>
 
+            {Object.keys(statusOverrides).length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                <span>Special statuses preserved:</span>
+                {Object.entries(statusOverrides).map(([usn, st]) => (
+                  <span key={usn} className="pill pill-amber font-mono !text-[10px]">
+                    {usn}: {st}
+                  </span>
+                ))}
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 data-testid="quick-check-btn"
                 onClick={runQuickCheck}
+                disabled={scanLoading}
                 className="btn-outline !min-h-[36px] !py-1.5 !text-xs"
               >
                 Check &amp; Verify USNs
@@ -727,7 +955,7 @@ export default function Attendance() {
               <button
                 type="submit"
                 data-testid="quick-upload-btn"
-                disabled={quickSaving}
+                disabled={quickSaving || scanLoading}
                 className="btn-coral !min-h-[36px] !py-1.5 !text-xs"
               >
                 {quickSaving ? "Uploading..." : "Upload Attendance"}
@@ -737,7 +965,7 @@ export default function Attendance() {
             {quickCheck && (
               <div
                 data-testid="quick-check-summary"
-                className="editorial-soft p-3 space-y-2 border border-[var(--border)]"
+                className="editorial-soft p-3 space-y-2.5 border border-[var(--border)]"
               >
                 {quickCheck.error && (
                   <div role="alert" className="text-[var(--pink-err-ink)] font-medium">
@@ -749,44 +977,170 @@ export default function Attendance() {
                   <>
                     <div className="flex flex-wrap gap-1.5">
                       <span className="pill pill-green font-mono">
-                        Present: {quickCheck.present.length}
+                        Present: {quickCheck.present_list.length}
                       </span>
                       <span className="pill pill-red font-mono">
-                        Absent: {quickCheck.absent.length}
+                        Absent: {quickCheck.absent_list.length}
                       </span>
-                      {(quickCheck.unknown.length > 0 || quickCheck.ambiguous.length > 0 || quickCheck.conflicts.length > 0) && (
+                      {quickCheck.unmatched.length > 0 && (
                         <span className="pill pill-amber font-mono">
-                          Errors: {quickCheck.unknown.length + quickCheck.ambiguous.length + quickCheck.conflicts.length}
+                          Unmatched: {quickCheck.unmatched.length}
+                        </span>
+                      )}
+                      {quickCheck.duplicates.length > 0 && (
+                        <span className="pill pill-amber font-mono">
+                          Duplicates: {quickCheck.duplicates.length}
+                        </span>
+                      )}
+                      {quickCheck.conflicts.length > 0 && (
+                        <span className="pill pill-red font-mono">
+                          Conflicts: {quickCheck.conflicts.length}
+                        </span>
+                      )}
+                      {quickCheck.ambiguous.length > 0 && (
+                        <span className="pill pill-amber font-mono">
+                          Ambiguous: {quickCheck.ambiguous.length}
                         </span>
                       )}
                     </div>
 
-                    {quickCheck.unknown.length > 0 && (
-                      <div role="alert" className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)]">
-                        <span className="font-semibold">Not found in this course:</span>{" "}
-                        <span className="font-mono">{quickCheck.unknown.join(", ")}</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div
+                        data-testid="scan-present-list"
+                        className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2 space-y-1 max-h-40 overflow-y-auto"
+                      >
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--mint-ink)]">
+                          Matched Present ({quickCheck.present_list.length})
+                        </div>
+                        {quickCheck.present_list.length === 0 ? (
+                          <div className="text-[11px] text-[var(--muted)]">None</div>
+                        ) : (
+                          quickCheck.present_list.map((item, idx) => (
+                            <div
+                              key={`${item.usn}-${idx}`}
+                              className="flex items-center justify-between gap-1.5 text-[11px] py-0.5 border-b border-[var(--border)]/60 last:border-b-0"
+                            >
+                              <div className="min-w-0 truncate">
+                                <span className="font-mono font-semibold text-[var(--ink)]">{item.usn}</span>{" "}
+                                <span className="text-[var(--muted)]">{item.name}</span>
+                              </div>
+                              <span className="pill pill-green !text-[10px] !py-0.5 shrink-0">
+                                {statusOverrides[item.usn] || item.status || "Present"}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      <div
+                        data-testid="scan-absent-list"
+                        className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2 space-y-1 max-h-40 overflow-y-auto"
+                      >
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pink-err-ink)]">
+                          Matched Absent ({quickCheck.absent_list.length})
+                        </div>
+                        {quickCheck.absent_list.length === 0 ? (
+                          <div className="text-[11px] text-[var(--muted)]">None</div>
+                        ) : (
+                          quickCheck.absent_list.map((item, idx) => (
+                            <div
+                              key={`${item.usn}-${idx}`}
+                              className="flex items-center justify-between gap-1.5 text-[11px] py-0.5 border-b border-[var(--border)]/60 last:border-b-0"
+                            >
+                              <div className="min-w-0 truncate">
+                                <span className="font-mono font-semibold text-[var(--ink)]">{item.usn}</span>{" "}
+                                <span className="text-[var(--muted)]">{item.name}</span>
+                              </div>
+                              <span className="pill pill-red !text-[10px] !py-0.5 shrink-0">
+                                {item.status || "Absent"}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    {quickCheck.unmatched.length > 0 && (
+                      <div role="alert" className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] space-y-0.5">
+                        <div className="font-semibold">
+                          Unknown / Unmatched USNs ({quickCheck.unmatched.length}):
+                        </div>
+                        <div className="font-mono break-words">
+                          {quickCheck.unmatched.map((u) => u.token).join(", ")}
+                        </div>
                       </div>
                     )}
 
-                    {quickCheck.ambiguous.length > 0 && (
-                      <div role="alert" className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)]">
-                        <span className="font-semibold">Ambiguous roll digits (enter full USN):</span>{" "}
-                        <span className="font-mono">{quickCheck.ambiguous.join("; ")}</span>
+                    {quickCheck.duplicates.length > 0 && (
+                      <div role="alert" className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] space-y-0.5">
+                        <div className="font-semibold">
+                          Duplicate USNs ({quickCheck.duplicates.length}):
+                        </div>
+                        {quickCheck.duplicates.map((d, i) => (
+                          <div key={`${d.token}-${i}`} className="font-mono text-[11px]">
+                            • {d.token}: {d.error}
+                          </div>
+                        ))}
                       </div>
                     )}
 
                     {quickCheck.conflicts.length > 0 && (
-                      <div role="alert" className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)]">
-                        <span className="font-semibold">In both Present &amp; Absent:</span>{" "}
-                        <span className="font-mono">{quickCheck.conflicts.join(", ")}</span>
+                      <div role="alert" className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] space-y-0.5">
+                        <div className="font-semibold">
+                          In both Present &amp; Absent ({quickCheck.conflicts.length}):
+                        </div>
+                        {quickCheck.conflicts.map((c, i) => (
+                          <div key={`${c.token}-${i}`} className="font-mono text-[11px]">
+                            • {c.token}: {c.error}
+                          </div>
+                        ))}
                       </div>
                     )}
 
-                    {quickCheck.unknown.length === 0 &&
-                      quickCheck.ambiguous.length === 0 &&
-                      quickCheck.conflicts.length === 0 && (
+                    {quickCheck.ambiguous.length > 0 && (
+                      <div role="alert" className="p-2 rounded-lg bg-[var(--cream-warn-bg)] text-[var(--cream-warn-ink)] space-y-1.5">
+                        <div className="font-semibold">
+                          Ambiguous roll digits ({quickCheck.ambiguous.length}) — choose exact student:
+                        </div>
+                        {quickCheck.ambiguous.map((a) => (
+                          <div key={a.token} className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-[11px]">
+                              {a.token} ({a.proposed_status})
+                            </span>
+                            <select
+                              aria-label={`Resolve ambiguous token ${a.token}`}
+                              data-testid={`resolve-ambiguous-${a.token}`}
+                              value={scanResolutions[a.token] || ""}
+                              onChange={(e) => {
+                                const val = e.target.value ? Number(e.target.value) : "";
+                                setScanResolutions((prev) => {
+                                  const next = { ...prev };
+                                  if (val) next[a.token] = val;
+                                  else delete next[a.token];
+                                  return next;
+                                });
+                              }}
+                              className="field-select !w-full sm:!w-auto !min-h-[30px] !py-1 !text-xs"
+                            >
+                              <option value="">Choose exact student...</option>
+                              {(a.candidates || []).map((c) => (
+                                <option key={c.student_id} value={c.student_id}>
+                                  {c.usn} — {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {quickCheck.unmatched.length === 0 &&
+                      quickCheck.duplicates.length === 0 &&
+                      quickCheck.conflicts.length === 0 &&
+                      quickCheck.ambiguous.every((a) => Boolean(scanResolutions[a.token])) &&
+                      (quickCheck.present_list.length > 0 || quickCheck.absent_list.length > 0 || quickCheck.ambiguous.length > 0) && (
                         <div className="text-[var(--mint-ink)] font-medium">
-                          All USNs verified cleanly. Click &ldquo;Upload Attendance&rdquo; to save for {date}.
+                          All USNs verified cleanly. Click &ldquo;Upload Attendance&rdquo; to save for {date} (P{period}).
                         </div>
                       )}
                   </>
@@ -925,7 +1279,10 @@ export default function Attendance() {
       {/* Bottom 3-Column Committed Records + Absence Proofs + Audit Trail */}
       <div className="grid lg:grid-cols-3 gap-5">
         <div className="editorial-card overflow-hidden">
-          <div className="px-4 py-3 border-b border-[var(--border)] font-serif-display font-medium text-base">Committed ({date})</div>
+          <div className="px-4 py-3 border-b border-[var(--border)] font-serif-display font-medium text-base flex items-center justify-between gap-2">
+            <span>Committed ({date})</span>
+            <span className="pill pill-neutral font-mono !text-[10px]">P{period}</span>
+          </div>
           <div className="max-h-64 overflow-y-auto">
             <table className="data-table text-xs">
               <thead><tr><th>USN</th><th>Status</th><th>Action</th></tr></thead>

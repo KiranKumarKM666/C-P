@@ -49,7 +49,10 @@ const FILTERS = [
   { id: "with_files", label: "With Files" },
   { id: "missing_aadhaar", label: "Missing Aadhaar" },
   { id: "missing_photo", label: "Missing Photo" },
+  { id: "with_photo", label: "With Photo" },
 ];
+
+const PHOTO_SECTION = SECTIONS.find((s) => s.key === "photos");
 
 export function isCredentialAuthorized(user) {
   return ALLOWED_ROLES.has((user?.role || "").trim().toLowerCase());
@@ -108,6 +111,107 @@ function formatTimestamp(iso) {
   }
 }
 
+function getInitials(name, usn) {
+  const parts = String(name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+  if (parts.length === 1 && parts[0].length >= 2) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  const cleanUsn = String(usn || "").trim();
+  return cleanUsn ? cleanUsn.slice(-3) : "ID";
+}
+
+function StudentPhotoThumb({
+  usn,
+  name,
+  hasPhoto,
+  photoUrl,
+  photoCredentialId,
+  photoUpdatedAt,
+  sizeClass = "w-12 h-12",
+  photoTestId,
+  placeholderTestId,
+}) {
+  const [blobUrl, setBlobUrl] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!hasPhoto || !photoUrl) {
+      setBlobUrl(null);
+      setFailed(false);
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl = null;
+    const controller = new AbortController();
+
+    setBlobUrl(null);
+    setFailed(false);
+    api(toApiPath(photoUrl), {
+      rawResponse: true,
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((res) => res.blob())
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setBlobUrl(objectUrl);
+      })
+      .catch((err) => {
+        if (cancelled || err?.name === "AbortError") return;
+        setBlobUrl(null);
+        setFailed(true);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [hasPhoto, photoUrl, photoCredentialId, photoUpdatedAt]);
+
+  const resolvedPhotoTestId = photoTestId || `student-photo-${usn}`;
+  const resolvedPlaceholderTestId = placeholderTestId || `photo-placeholder-${usn}`;
+
+  if (hasPhoto && photoUrl && blobUrl && !failed) {
+    return (
+      <img
+        src={blobUrl}
+        alt={name ? `${name} (${usn})` : usn}
+        data-testid={resolvedPhotoTestId}
+        onError={() => setFailed(true)}
+        className={`${sizeClass} rounded-xl object-cover shrink-0 border border-[var(--border)] editorial-photo bg-[var(--bg-soft)]`}
+      />
+    );
+  }
+
+  return (
+    <div
+      data-testid={resolvedPlaceholderTestId}
+      aria-label={`No photo for ${usn}`}
+      className={`${sizeClass} rounded-xl shrink-0 border border-[var(--border)] bg-[var(--bg-soft)] text-[var(--muted)] flex items-center justify-center font-mono font-semibold text-[11px] select-none`}
+    >
+      {name ? (
+        <span>{getInitials(name, usn)}</span>
+      ) : (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 20c0-4 3.6-6 8-6s8 2 8 6" />
+        </svg>
+      )}
+    </div>
+  );
+}
+
 export default function StudentCredentials() {
   const user = getUser();
   const authorized = isCredentialAuthorized(user);
@@ -120,6 +224,21 @@ export default function StudentCredentials() {
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("usn");
+  const [sortDir, setSortDir] = useState("asc");
+
+  const [studentsData, setStudentsData] = useState({
+    total_students: 0,
+    with_photo: 0,
+    missing_photo: 0,
+    students: [],
+  });
+  const [loadingStudents, setLoadingStudents] = useState(false);
+  const [studentsError, setStudentsError] = useState("");
+  const [studentPhotoBusy, setStudentPhotoBusy] = useState({});
+  const [studentPhotoErrors, setStudentPhotoErrors] = useState({});
+  const studentPhotoInputRefs = useRef({});
+  const studentFetchSeqRef = useRef(0);
 
   const [activeUsn, setActiveUsn] = useState(null);
   const [folderDetail, setFolderDetail] = useState(null);
@@ -166,10 +285,44 @@ export default function StudentCredentials() {
     }
   }, [authorized]);
 
+  const fetchStudents = useCallback(async () => {
+    if (!authorized) return;
+    const seq = ++studentFetchSeqRef.current;
+    setLoadingStudents(true);
+    setStudentsError("");
+    try {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set("search", search.trim());
+      if (filter && filter !== "all") params.set("filter", filter);
+      params.set("sort_by", sortBy);
+      params.set("sort_dir", sortDir);
+      const data = await api(`/student-credentials/students?${params.toString()}`);
+      if (seq !== studentFetchSeqRef.current) return;
+      setStudentsData({
+        total_students: Number(data?.total_students || 0),
+        with_photo: Number(data?.with_photo || 0),
+        missing_photo: Number(data?.missing_photo || 0),
+        students: Array.isArray(data?.students) ? data.students : [],
+      });
+    } catch (err) {
+      if (seq !== studentFetchSeqRef.current) return;
+      setStudentsError(err.message || "Failed to load enrolled student directory.");
+    } finally {
+      if (seq === studentFetchSeqRef.current) {
+        setLoadingStudents(false);
+      }
+    }
+  }, [authorized, search, filter, sortBy, sortDir]);
+
   useEffect(() => {
     if (!authorized) return;
     fetchFolders();
   }, [authorized, fetchFolders]);
+
+  useEffect(() => {
+    if (!authorized) return;
+    fetchStudents();
+  }, [authorized, fetchStudents]);
 
   const openFolder = useCallback(
     async (usn) => {
@@ -202,6 +355,7 @@ export default function StudentCredentials() {
     async (usn) => {
       await Promise.all([
         fetchFolders(),
+        fetchStudents(),
         usn
           ? api(`/student-credentials/folders/${encodeURIComponent(usn)}`)
               .then((detail) => setFolderDetail(detail))
@@ -209,20 +363,80 @@ export default function StudentCredentials() {
           : Promise.resolve(),
       ]);
     },
-    [fetchFolders]
+    [fetchFolders, fetchStudents]
   );
+
+  const handleStudentPhotoUpload = async (usn, file) => {
+    if (!authorized || !usn || !file) return;
+    const validationErr = validateFileForSection(file, PHOTO_SECTION);
+    if (validationErr) {
+      setStudentPhotoErrors((prev) => ({ ...prev, [usn]: validationErr }));
+      setToast({ msg: validationErr, type: "error" });
+      return;
+    }
+
+    setStudentPhotoErrors((prev) => ({ ...prev, [usn]: "" }));
+    setStudentPhotoBusy((prev) => ({ ...prev, [usn]: true }));
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      await api(`/student-credentials/students/${encodeURIComponent(usn)}/photo`, {
+        method: "POST",
+        body: fd,
+      });
+      setToast({ msg: `Saved photo for ${usn}.`, type: "success" });
+      await refreshActiveAndFolders(activeUsn === usn ? usn : null);
+    } catch (err) {
+      const msg = err.message || "Photo upload failed.";
+      setStudentPhotoErrors((prev) => ({ ...prev, [usn]: msg }));
+      setToast({ msg, type: "error" });
+    } finally {
+      setStudentPhotoBusy((prev) => ({ ...prev, [usn]: false }));
+    }
+  };
+
+  const handleStudentPhotoDelete = async (usn) => {
+    if (!authorized || !usn) return;
+    setStudentPhotoErrors((prev) => ({ ...prev, [usn]: "" }));
+    setStudentPhotoBusy((prev) => ({ ...prev, [usn]: true }));
+    try {
+      await api(`/student-credentials/students/${encodeURIComponent(usn)}/photo`, {
+        method: "DELETE",
+      });
+      setToast({ msg: `Removed photo for ${usn}.`, type: "success" });
+      await refreshActiveAndFolders(activeUsn === usn ? usn : null);
+    } catch (err) {
+      const msg = err.message || "Could not remove photo.";
+      setStudentPhotoErrors((prev) => ({ ...prev, [usn]: msg }));
+      setToast({ msg, type: "error" });
+    } finally {
+      setStudentPhotoBusy((prev) => ({ ...prev, [usn]: false }));
+    }
+  };
 
   const filteredFolders = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return folders.filter((f) => {
+    const list = folders.filter((f) => {
       const counts = f.counts || { aadhaar: 0, photos: 0, documents: 0, total: 0 };
       if (filter === "with_files" && !(counts.total > 0)) return false;
       if (filter === "missing_aadhaar" && counts.aadhaar > 0) return false;
       if (filter === "missing_photo" && counts.photos > 0) return false;
+      if (filter === "with_photo" && !(counts.photos > 0)) return false;
       if (!q) return true;
       return `${f.usn || ""} ${f.roll_number || ""} ${f.student_name || ""}`.toLowerCase().includes(q);
     });
-  }, [folders, search, filter]);
+
+    const dir = sortDir === "desc" ? -1 : 1;
+    return [...list].sort((a, b) => {
+      if (sortBy === "name") {
+        const na = (a.student_name || a.usn || "").toLowerCase();
+        const nb = (b.student_name || b.usn || "").toLowerCase();
+        const cmp = na.localeCompare(nb);
+        if (cmp !== 0) return cmp * dir;
+      }
+      return String(a.usn || "").localeCompare(String(b.usn || "")) * dir;
+    });
+  }, [folders, search, filter, sortBy, sortDir]);
 
   const summary = useMemo(() => {
     let totalFiles = 0;
@@ -459,7 +673,29 @@ export default function StudentCredentials() {
               >
                 ← Back to All Folders (066–137)
               </button>
-              <div className="flex flex-wrap items-center gap-2 pt-2">
+              <div className="flex flex-wrap items-center gap-3 pt-2">
+                <StudentPhotoThumb
+                  usn={folderDetail?.usn || activeUsn}
+                  name={folderDetail?.student_name}
+                  hasPhoto={Boolean(folderDetail?.photo_url || (folderDetail?.sections?.photos?.length || 0) > 0)}
+                  photoUrl={
+                    folderDetail?.photo_url ||
+                    folderDetail?.sections?.photos?.[0]?.view_url ||
+                    null
+                  }
+                  photoCredentialId={
+                    folderDetail?.photo_credential_id ||
+                    folderDetail?.sections?.photos?.[0]?.credential_id
+                  }
+                  photoUpdatedAt={
+                    folderDetail?.photo_updated_at ||
+                    folderDetail?.sections?.photos?.[0]?.updated_at ||
+                    folderDetail?.sections?.photos?.[0]?.uploaded_at
+                  }
+                  sizeClass="w-12 h-12"
+                  photoTestId={`workspace-photo-${folderDetail?.usn || activeUsn}`}
+                  placeholderTestId={`workspace-photo-placeholder-${folderDetail?.usn || activeUsn}`}
+                />
                 <span className="font-mono text-base sm:text-lg font-semibold text-[var(--ink)]" data-testid="active-folder-usn">
                   {folderDetail?.usn || activeUsn}
                 </span>
@@ -598,15 +834,30 @@ export default function StudentCredentials() {
                               className="border border-[var(--border)] rounded-xl p-3 bg-[var(--bg-surface)] space-y-2"
                             >
                               <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="font-medium text-xs text-[var(--ink)] break-all">
-                                    {item.original_filename}
-                                  </div>
-                                  {item.label && (
-                                    <span className="inline-block mt-1 pill pill-neutral !text-[10px]">
-                                      {item.label}
-                                    </span>
+                                <div className="flex items-start gap-2.5 min-w-0">
+                                  {sec.key === "photos" && (
+                                    <StudentPhotoThumb
+                                      usn={activeUsn}
+                                      name={folderDetail?.student_name}
+                                      hasPhoto={Boolean(item.view_url)}
+                                      photoUrl={item.view_url}
+                                      photoCredentialId={item.credential_id}
+                                      photoUpdatedAt={item.updated_at || item.uploaded_at}
+                                      sizeClass="w-10 h-10"
+                                      photoTestId={`workspace-item-photo-${item.credential_id}`}
+                                      placeholderTestId={`workspace-item-placeholder-${item.credential_id}`}
+                                    />
                                   )}
+                                  <div className="min-w-0">
+                                    <div className="font-medium text-xs text-[var(--ink)] break-all">
+                                      {item.original_filename}
+                                    </div>
+                                    {item.label && (
+                                      <span className="inline-block mt-1 pill pill-neutral !text-[10px]">
+                                        {item.label}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                                 <span className="pill pill-neutral font-mono !text-[10px] shrink-0">
                                   {(item.file_ext || "").toUpperCase()} • {formatBytes(item.file_size)}
@@ -692,25 +943,52 @@ export default function StudentCredentials() {
           )}
         </div>
       ) : (
-        <div className="space-y-4">
-          {/* Search & Filter Toolbar */}
+        <div className="space-y-5">
+          {/* Search, Sort & Filter Toolbar */}
           <div className="editorial-card p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="w-full sm:w-80">
-              <label htmlFor="credentials-search" className="sr-only">
-                Search USN or student name
-              </label>
-              <input
-                id="credentials-search"
-                data-testid="credentials-search"
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search USN (066–137) or student name..."
-                className="field-input !min-h-[36px] !py-1.5 text-xs"
-              />
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+              <div className="w-full sm:w-72">
+                <label htmlFor="credentials-search" className="sr-only">
+                  Search USN or student name
+                </label>
+                <input
+                  id="credentials-search"
+                  data-testid="credentials-search"
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search USN, student name, or course..."
+                  className="field-input !min-h-[36px] !py-1.5 text-xs"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label htmlFor="sort-by-select" className="sr-only">
+                  Sort students by
+                </label>
+                <select
+                  id="sort-by-select"
+                  data-testid="sort-by-select"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="field-select !w-auto !min-h-[36px] !py-1 text-xs"
+                >
+                  <option value="usn">Sort by USN</option>
+                  <option value="name">Sort by Name</option>
+                </select>
+                <button
+                  type="button"
+                  data-testid="sort-dir-btn"
+                  aria-label={`Sort direction: ${sortDir === "asc" ? "Ascending" : "Descending"}`}
+                  onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+                  className="btn-outline !min-h-[36px] !py-1 !px-3 !text-xs font-mono shrink-0"
+                >
+                  {sortDir === "asc" ? "↑ Asc" : "↓ Desc"}
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-full bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium">
+            <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl sm:rounded-full bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium">
               {FILTERS.map((f) => (
                 <button
                   key={f.id}
@@ -729,96 +1007,254 @@ export default function StudentCredentials() {
             </div>
           </div>
 
-          {/* Compact Folder Grid */}
-          {loadingFolders && folders.length === 0 ? (
-            <div className="editorial-card p-8 text-center text-xs text-[var(--muted)]">
-              Loading student folders (066–137)...
+          {/* Enrolled Student Directory with USN-Keyed Photo Upload */}
+          <section className="space-y-3" aria-label="Enrolled Student Directory">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif-display text-lg font-medium">Enrolled Student Directory</h2>
+                <p className="text-[11px] text-[var(--muted)]">
+                  Deduplicated course roster with USN-linked student photos (JPG, PNG, WEBP • max 5 MB)
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="pill pill-neutral font-mono">{studentsData.total_students} Students</span>
+                <span className="pill pill-green font-mono">{studentsData.with_photo} With Photo</span>
+                <span className="pill pill-amber font-mono">{studentsData.missing_photo} Missing Photo</span>
+              </div>
             </div>
-          ) : filteredFolders.length === 0 ? (
-            <div className="editorial-card p-8 text-center text-xs text-[var(--muted)]">
-              No student credential folders match your current search or filter.
-            </div>
-          ) : (
-            <div
-              data-testid="folders-grid"
-              className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5"
-            >
-              {filteredFolders.map((f) => {
-                const counts = f.counts || { aadhaar: 0, photos: 0, documents: 0, total: 0 };
-                const hasFiles = counts.total > 0;
-                return (
-                  <button
-                    key={f.usn}
-                    type="button"
-                    data-testid={`folder-card-${f.usn}`}
-                    aria-label={`Open folder ${f.usn}`}
-                    onClick={() => openFolder(f.usn)}
-                    className={`editorial-card editorial-card-interactive p-3 text-left flex flex-col justify-between gap-2 ${
-                      hasFiles ? "!border-[var(--border-strong)]" : ""
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                          hasFiles
-                            ? "bg-[var(--coral-soft)] text-[var(--coral)]"
-                            : "bg-[var(--bg-soft)] text-[var(--muted)]"
-                        }`}
-                        aria-hidden="true"
-                      >
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                        </svg>
-                      </span>
-                      <span className="font-mono text-[11px] font-bold text-[var(--ink)]">{f.roll_number}</span>
-                    </div>
 
-                    <div className="min-w-0">
-                      <div className="font-mono text-[11px] font-semibold text-[var(--ink)] truncate">
-                        {f.usn}
-                      </div>
-                      <div className="text-[11px] text-[var(--muted)] truncate">
-                        {f.student_name || `Slot ${f.roll_number}`}
-                      </div>
-                    </div>
+            {studentsError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] text-xs font-medium flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>{studentsError}</span>
+                <button type="button" onClick={fetchStudents} className="btn-outline !min-h-[30px] !py-1 !px-3 !text-xs">
+                  Retry
+                </button>
+              </div>
+            )}
 
-                    <div className="flex items-center gap-1 font-mono text-[10px]">
-                      <span
-                        className={`px-1.5 py-0.5 rounded ${
-                          counts.aadhaar > 0
-                            ? "bg-[var(--mint-bg)] text-[var(--mint-ink)] font-semibold"
-                            : "bg-[var(--bg-soft)] text-[var(--muted)]"
-                        }`}
-                        title="Aadhaar files"
-                      >
-                        A:{counts.aadhaar}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded ${
-                          counts.photos > 0
-                            ? "bg-[var(--mint-bg)] text-[var(--mint-ink)] font-semibold"
-                            : "bg-[var(--bg-soft)] text-[var(--muted)]"
-                        }`}
-                        title="Photo files"
-                      >
-                        P:{counts.photos}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded ${
-                          counts.documents > 0
-                            ? "bg-[var(--mint-bg)] text-[var(--mint-ink)] font-semibold"
-                            : "bg-[var(--bg-soft)] text-[var(--muted)]"
-                        }`}
-                        title="Document files"
-                      >
-                        D:{counts.documents}
-                      </span>
+            {loadingStudents && studentsData.students.length === 0 ? (
+              <div className="editorial-card p-6 text-center text-xs text-[var(--muted)]">
+                Loading enrolled students...
+              </div>
+            ) : studentsData.students.length === 0 ? (
+              <div
+                data-testid="student-credentials-list"
+                className="editorial-card p-6 text-center text-xs text-[var(--muted)]"
+              >
+                No enrolled students match your current search or filter.
+              </div>
+            ) : (
+              <div
+                data-testid="student-credentials-list"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
+              >
+                {studentsData.students.map((s) => {
+                  const busy = Boolean(studentPhotoBusy[s.usn]);
+                  const errMsg = studentPhotoErrors[s.usn];
+                  return (
+                    <div
+                      key={s.usn}
+                      data-testid={`student-card-${s.usn}`}
+                      className="editorial-card p-3.5 space-y-3 flex flex-col justify-between min-w-0"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <StudentPhotoThumb
+                          usn={s.usn}
+                          name={s.name}
+                          hasPhoto={Boolean(s.has_photo)}
+                          photoUrl={s.photo_url}
+                          photoCredentialId={s.photo_credential_id}
+                          photoUpdatedAt={s.photo_updated_at}
+                          sizeClass="w-14 h-14"
+                        />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-mono text-xs font-bold text-[var(--ink)] truncate">
+                              {s.usn}
+                            </span>
+                            <span className={`pill !text-[10px] shrink-0 ${s.has_photo ? "pill-green" : "pill-neutral"}`}>
+                              {s.has_photo ? "Photo" : "No Photo"}
+                            </span>
+                          </div>
+                          <div className="text-xs font-semibold text-[var(--ink)] truncate">{s.name}</div>
+                          {s.email && (
+                            <div className="text-[11px] text-[var(--muted)] truncate">{s.email}</div>
+                          )}
+                          {Array.isArray(s.courses) && s.courses.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-1">
+                              {s.courses.map((code) => (
+                                <span key={code} className="pill pill-lilac font-mono !text-[10px] !py-0.5">
+                                  {code}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {errMsg && (
+                        <div
+                          role="alert"
+                          data-testid={`student-photo-error-${s.usn}`}
+                          className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] text-[11px] font-medium"
+                        >
+                          {errMsg}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[var(--border)]">
+                        <input
+                          ref={(el) => {
+                            studentPhotoInputRefs.current[s.usn] = el;
+                          }}
+                          data-testid={`student-photo-input-${s.usn}`}
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.webp"
+                          aria-label={`Upload photo for ${s.usn}`}
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (f) handleStudentPhotoUpload(s.usn, f);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          data-testid={`student-photo-upload-btn-${s.usn}`}
+                          disabled={busy}
+                          onClick={() => studentPhotoInputRefs.current[s.usn]?.click()}
+                          className="btn-outline flex-1 !min-h-[32px] !py-1 !px-3 !text-[11px]"
+                        >
+                          {busy ? "Saving..." : s.has_photo ? "Replace Photo" : "Upload Photo"}
+                        </button>
+                        {s.has_photo && (
+                          <button
+                            type="button"
+                            data-testid={`student-photo-delete-btn-${s.usn}`}
+                            disabled={busy}
+                            onClick={() => handleStudentPhotoDelete(s.usn)}
+                            className="btn-outline !min-h-[32px] !py-1 !px-2.5 !text-[11px] !text-[var(--pink-err-ink)]"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </button>
-                );
-              })}
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Compact Folder Grid (066-137) */}
+          <section className="space-y-2.5" aria-label="Credential Folders">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-serif-display text-lg font-medium">
+                Credential Folders ({prefix}066–{prefix}137)
+              </h2>
+              <span className="text-[11px] text-[var(--muted)] font-mono">
+                {filteredFolders.length} / {folders.length || 72}
+              </span>
             </div>
-          )}
+
+            {loadingFolders && folders.length === 0 ? (
+              <div className="editorial-card p-8 text-center text-xs text-[var(--muted)]">
+                Loading student folders (066–137)...
+              </div>
+            ) : filteredFolders.length === 0 ? (
+              <div className="editorial-card p-8 text-center text-xs text-[var(--muted)]">
+                No student credential folders match your current search or filter.
+              </div>
+            ) : (
+              <div
+                data-testid="folders-grid"
+                className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5"
+              >
+                {filteredFolders.map((f) => {
+                  const counts = f.counts || { aadhaar: 0, photos: 0, documents: 0, total: 0 };
+                  const hasFiles = counts.total > 0;
+                  const hasFolderPhoto = Boolean(f.photo_url || counts.photos > 0);
+                  return (
+                    <button
+                      key={f.usn}
+                      type="button"
+                      data-testid={`folder-card-${f.usn}`}
+                      aria-label={`Open folder ${f.usn}`}
+                      onClick={() => openFolder(f.usn)}
+                      className={`editorial-card editorial-card-interactive p-3 text-left flex flex-col justify-between gap-2 ${
+                        hasFiles ? "!border-[var(--border-strong)]" : ""
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <StudentPhotoThumb
+                          usn={f.usn}
+                          name={f.student_name}
+                          hasPhoto={hasFolderPhoto}
+                          photoUrl={
+                            f.photo_url ||
+                            (counts.photos > 0
+                              ? `/api/student-credentials/students/${encodeURIComponent(f.usn)}/photo`
+                              : null)
+                          }
+                          photoCredentialId={f.photo_credential_id}
+                          photoUpdatedAt={f.photo_updated_at}
+                          sizeClass="w-8 h-8"
+                          photoTestId={`folder-photo-${f.usn}`}
+                          placeholderTestId={`folder-photo-placeholder-${f.usn}`}
+                        />
+                        <span className="font-mono text-[11px] font-bold text-[var(--ink)]">{f.roll_number}</span>
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="font-mono text-[11px] font-semibold text-[var(--ink)] truncate">
+                          {f.usn}
+                        </div>
+                        <div className="text-[11px] text-[var(--muted)] truncate">
+                          {f.student_name || `Slot ${f.roll_number}`}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 font-mono text-[10px]">
+                        <span
+                          className={`px-1.5 py-0.5 rounded ${
+                            counts.aadhaar > 0
+                              ? "bg-[var(--mint-bg)] text-[var(--mint-ink)] font-semibold"
+                              : "bg-[var(--bg-soft)] text-[var(--muted)]"
+                          }`}
+                          title="Aadhaar files"
+                        >
+                          A:{counts.aadhaar}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded ${
+                            counts.photos > 0
+                              ? "bg-[var(--mint-bg)] text-[var(--mint-ink)] font-semibold"
+                              : "bg-[var(--bg-soft)] text-[var(--muted)]"
+                          }`}
+                          title="Photo files"
+                        >
+                          P:{counts.photos}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded ${
+                            counts.documents > 0
+                              ? "bg-[var(--mint-bg)] text-[var(--mint-ink)] font-semibold"
+                              : "bg-[var(--bg-soft)] text-[var(--muted)]"
+                          }`}
+                          title="Document files"
+                        >
+                          D:{counts.documents}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
       )}
 

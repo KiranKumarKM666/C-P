@@ -20,6 +20,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from .. import config as app_config
 from ..models import (
     AuditEvent,
+    Course,
     Student,
     StudentCredential,
     StudentCredentialFolder,
@@ -36,6 +37,9 @@ from ..schemas import (
     CredentialRegistryRecordOut,
     CredentialSectionsOut,
     CredentialStoragePathsOut,
+    StudentCredentialStudentOut,
+    StudentCredentialStudentsListOut,
+    StudentPhotoDeleteOut,
 )
 
 ROLL_START = 66
@@ -45,6 +49,7 @@ RANGE_END_STR = f"{ROLL_END:03d}"
 
 BARE_ROLL_RE = re.compile(r"^(06[6-9]|0[7-9][0-9]|1[0-2][0-9]|13[0-7])$", re.ASCII)
 PREFIXED_USN_RE = re.compile(r"^([0-9][A-Z0-9]{2,11})(06[6-9]|0[7-9][0-9]|1[0-2][0-9]|13[0-7])$", re.ASCII)
+STUDENT_USN_RE = re.compile(r"^[A-Z0-9]{2,30}$", re.ASCII)
 
 _FOLDER_LOCK_STRIPES = [threading.Lock() for _ in range(64)]
 _CRED_LOCK_STRIPES = [threading.Lock() for _ in range(64)]
@@ -143,9 +148,11 @@ def normalize_usn(raw_usn: str) -> tuple[str, str]:
     for candidate in (raw_usn, urllib.parse.unquote(raw_usn)):
         if any(ch in candidate for ch in (".", "/", "\\", "\x00")) or any(ord(ch) < 32 for ch in candidate):
             raise HTTPException(400, "Invalid USN: prohibited characters are not allowed")
+        if any(ch.isspace() for ch in candidate):
+            raise HTTPException(400, "Invalid USN: must not be empty or contain whitespace")
 
-    cleaned = raw_usn.strip().upper()
-    if not cleaned or any(ch.isspace() for ch in cleaned):
+    cleaned = raw_usn.upper()
+    if not cleaned:
         raise HTTPException(400, "Invalid USN: must not be empty or contain whitespace")
 
     if BARE_ROLL_RE.fullmatch(cleaned):
@@ -163,6 +170,41 @@ def normalize_usn(raw_usn: str) -> tuple[str, str]:
         400,
         "Invalid USN: expected roll 066-137 or a valid prefixed USN ending in 066-137",
     )
+
+
+def normalize_student_usn(raw_usn: str) -> str:
+    """Validate and normalize an enrolled student USN (or bare 066-137 roll) for photo operations."""
+    if raw_usn is None:
+        raise HTTPException(400, "USN is required")
+
+    for candidate in (raw_usn, urllib.parse.unquote(raw_usn)):
+        if any(ch in candidate for ch in (".", "/", "\\", "\x00")) or any(ord(ch) < 32 for ch in candidate):
+            raise HTTPException(400, "Invalid USN: prohibited characters are not allowed")
+        if any(ch.isspace() for ch in candidate):
+            raise HTTPException(400, "Invalid USN: must not be empty or contain whitespace")
+
+    cleaned = raw_usn.upper()
+    if not cleaned:
+        raise HTTPException(400, "Invalid USN: must not be empty or contain whitespace")
+
+    if not STUDENT_USN_RE.fullmatch(cleaned):
+        raise HTTPException(400, "Invalid USN: expected ASCII alphanumeric characters (2-30 characters)")
+
+    if BARE_ROLL_RE.fullmatch(cleaned):
+        prefix = get_usn_prefix()
+        canonical = f"{prefix}{cleaned}"
+        if not PREFIXED_USN_RE.fullmatch(canonical):
+            raise HTTPException(400, f"Invalid configured USN prefix for '{canonical}'")
+        return canonical
+
+    return cleaned
+
+
+def _safe_cred_file_exists(cred: StudentCredential) -> bool:
+    try:
+        return resolve_existing_file_path(cred).is_file()
+    except HTTPException:
+        return False
 
 
 def validate_category(category: str) -> str:
@@ -497,9 +539,14 @@ def list_folders(
         if match and raw_u not in usn_roll_map:
             usn_roll_map[raw_u] = match.group(2)
 
-    creds = db.query(StudentCredential).all()
+    creds = (
+        db.query(StudentCredential)
+        .order_by(StudentCredential.uploaded_at.desc(), StudentCredential.credential_id.desc())
+        .all()
+    )
     counts_by_usn: dict[str, dict[str, int]] = {}
     last_uploaded_by_usn: dict[str, datetime] = {}
+    latest_photo_by_usn: dict[str, StudentCredential] = {}
 
     for cred in creds:
         raw_u = (cred.usn or "").strip().upper()
@@ -509,6 +556,8 @@ def list_folders(
         bucket = counts_by_usn.setdefault(raw_u, {"aadhaar": 0, "photos": 0, "documents": 0})
         if cred.category in bucket:
             bucket[cred.category] += 1
+        if cred.category == "photos" and raw_u not in latest_photo_by_usn and _safe_cred_file_exists(cred):
+            latest_photo_by_usn[raw_u] = cred
         if cred.uploaded_at is not None:
             cand_dt = cred.uploaded_at if cred.uploaded_at.tzinfo else cred.uploaded_at.replace(tzinfo=UTC)
             prev_dt = last_uploaded_by_usn.get(raw_u)
@@ -549,6 +598,7 @@ def list_folders(
             if search_q not in usn.lower() and search_q not in roll_number.lower() and not name_match:
                 continue
 
+        photo_cred = latest_photo_by_usn.get(usn)
         folders_out.append(
             CredentialFolderSummaryOut(
                 usn=usn,
@@ -557,6 +607,9 @@ def list_folders(
                 student_id=student_id,
                 counts=counts,
                 last_uploaded_at=_iso_dt(last_uploaded_by_usn.get(usn)),
+                photo_credential_id=photo_cred.credential_id if photo_cred else None,
+                photo_url=f"/api/student-credentials/students/{usn}/photo" if photo_cred else None,
+                photo_updated_at=_iso_dt(photo_cred.updated_at or photo_cred.uploaded_at) if photo_cred else None,
             )
         )
 
@@ -668,9 +721,12 @@ def get_folder_detail(db: Session, raw_usn: str) -> CredentialFolderDetailOut:
         "photos": [],
         "documents": [],
     }
+    latest_photo: StudentCredential | None = None
     for row in rows:
         if row.category in grouped:
             grouped[row.category].append(_serialize_credential(row, student_id))
+            if row.category == "photos" and latest_photo is None and _safe_cred_file_exists(row):
+                latest_photo = row
 
     counts = CredentialCountsOut(
         aadhaar=len(grouped["aadhaar"]),
@@ -691,6 +747,9 @@ def get_folder_detail(db: Session, raw_usn: str) -> CredentialFolderDetailOut:
         ),
         counts=counts,
         sections=CredentialSectionsOut(**grouped),
+        photo_credential_id=latest_photo.credential_id if latest_photo else None,
+        photo_url=f"/api/student-credentials/students/{usn}/photo" if latest_photo else None,
+        photo_updated_at=_iso_dt(latest_photo.updated_at or latest_photo.uploaded_at) if latest_photo else None,
     )
 
 
@@ -996,3 +1055,305 @@ def delete_credential(db: Session, user: User, credential_id: int) -> Credential
             usn=usn,
             category=category,
         )
+
+
+VALID_STUDENT_FILTERS = {"all", "with_photo", "missing_photo", "with_files", "missing_aadhaar"}
+VALID_SORT_BY = {"usn", "name"}
+VALID_SORT_DIR = {"asc", "desc"}
+
+
+def list_students_with_photos(
+    db: Session,
+    search: str | None = None,
+    filter_mode: str = "all",
+    sort_by: str = "usn",
+    sort_dir: str = "asc",
+) -> StudentCredentialStudentsListOut:
+    clean_filter = (filter_mode or "all").strip().lower()
+    if clean_filter not in VALID_STUDENT_FILTERS:
+        raise HTTPException(
+            400,
+            f"Invalid filter '{filter_mode}'. Must be one of: {', '.join(sorted(VALID_STUDENT_FILTERS))}",
+        )
+    clean_sort_by = (sort_by or "usn").strip().lower()
+    if clean_sort_by not in VALID_SORT_BY:
+        raise HTTPException(400, "Invalid sort_by. Must be 'usn' or 'name'")
+    clean_sort_dir = (sort_dir or "asc").strip().lower()
+    if clean_sort_dir not in VALID_SORT_DIR:
+        raise HTTPException(400, "Invalid sort_dir. Must be 'asc' or 'desc'")
+
+    student_rows = (
+        db.query(Student, Course.course_code)
+        .join(Course, Course.course_id == Student.course_id)
+        .order_by(Student.student_id.asc())
+        .all()
+    )
+
+    dedup: dict[str, dict] = {}
+    for st, course_code in student_rows:
+        canonical_usn = (st.usn or "").strip().upper()
+        if not canonical_usn:
+            continue
+        entry = dedup.get(canonical_usn)
+        if entry is None:
+            dedup[canonical_usn] = {
+                "student_id": st.student_id,
+                "usn": canonical_usn,
+                "name": (st.name or "").strip(),
+                "email": st.email.strip() if st.email and st.email.strip() else None,
+                "courses": [course_code] if course_code else [],
+            }
+        else:
+            if course_code and course_code not in entry["courses"]:
+                entry["courses"].append(course_code)
+            if not entry["email"] and st.email and st.email.strip():
+                entry["email"] = st.email.strip()
+
+    counts_by_usn: dict[str, dict[str, int]] = {}
+    photo_by_usn: dict[str, StudentCredential] = {}
+    if dedup:
+        enrolled_usns = set(dedup.keys())
+        cred_rows = (
+            db.query(StudentCredential)
+            .order_by(StudentCredential.uploaded_at.desc(), StudentCredential.credential_id.desc())
+            .all()
+        )
+        for cred in cred_rows:
+            raw_u = (cred.usn or "").strip().upper()
+            if raw_u not in enrolled_usns:
+                continue
+            bucket = counts_by_usn.setdefault(raw_u, {"aadhaar": 0, "photos": 0, "documents": 0, "total": 0})
+            if cred.category in bucket:
+                bucket[cred.category] += 1
+                bucket["total"] += 1
+            if cred.category == "photos" and raw_u not in photo_by_usn and _safe_cred_file_exists(cred):
+                photo_by_usn[raw_u] = cred
+
+    search_q = search.strip().lower() if search and search.strip() else None
+    out_items: list[StudentCredentialStudentOut] = []
+
+    for usn, info in dedup.items():
+        photo_cred = photo_by_usn.get(usn)
+        has_photo = photo_cred is not None
+        bucket = counts_by_usn.get(usn, {"aadhaar": 0, "photos": 0, "documents": 0, "total": 0})
+
+        if clean_filter == "with_photo" and not has_photo:
+            continue
+        if clean_filter == "missing_photo" and has_photo:
+            continue
+        if clean_filter == "with_files" and bucket["total"] <= 0:
+            continue
+        if clean_filter == "missing_aadhaar" and bucket["aadhaar"] > 0:
+            continue
+
+        if search_q is not None:
+            haystack = " ".join(
+                part.lower()
+                for part in (
+                    usn,
+                    info["name"],
+                    info["email"] or "",
+                    " ".join(info["courses"]),
+                )
+                if part
+            )
+            if search_q not in haystack:
+                continue
+
+        out_items.append(
+            StudentCredentialStudentOut(
+                student_id=info["student_id"],
+                usn=usn,
+                name=info["name"],
+                email=info["email"],
+                courses=info["courses"],
+                has_photo=has_photo,
+                photo_credential_id=photo_cred.credential_id if photo_cred else None,
+                photo_url=f"/api/student-credentials/students/{usn}/photo" if photo_cred else None,
+                photo_filename=photo_cred.original_filename if photo_cred else None,
+                photo_file_size=photo_cred.file_size if photo_cred else None,
+                photo_updated_at=_iso_dt(photo_cred.updated_at or photo_cred.uploaded_at) if photo_cred else None,
+            )
+        )
+
+    if clean_sort_by == "name":
+        out_items.sort(key=lambda s: (s.name.lower(), s.usn), reverse=(clean_sort_dir == "desc"))
+    else:
+        out_items.sort(key=lambda s: (s.usn, s.name.lower()), reverse=(clean_sort_dir == "desc"))
+
+    with_photo_count = sum(1 for s in out_items if s.has_photo)
+    missing_photo_count = len(out_items) - with_photo_count
+
+    return StudentCredentialStudentsListOut(
+        total_students=len(out_items),
+        with_photo=with_photo_count,
+        missing_photo=missing_photo_count,
+        sort_by=clean_sort_by,  # type: ignore[arg-type]
+        sort_dir=clean_sort_dir,  # type: ignore[arg-type]
+        students=out_items,
+    )
+
+
+async def upload_student_photo(
+    db: Session,
+    user: User,
+    raw_usn: str,
+    file: UploadFile,
+    label: str | None = None,
+) -> CredentialItemOut:
+    canonical_usn = normalize_student_usn(raw_usn)
+    student = _find_student_by_usn(db, canonical_usn)
+    prefixed_match = PREFIXED_USN_RE.fullmatch(canonical_usn)
+    if student is None and prefixed_match is None:
+        raise HTTPException(404, f"Student with USN '{canonical_usn}' not found")
+
+    original_filename, ext, canonical_mime = _validate_upload_metadata(file, "photos")
+    raw = await _read_bounded_upload(file)
+    verify_file_content(raw, ext)
+
+    clean_label = label.strip()[:160] if label and label.strip() else None
+    sha256_hex = hashlib.sha256(raw).hexdigest()
+    file_size = len(raw)
+    roll_number = (prefixed_match.group(2) if prefixed_match else canonical_usn[-3:])[:10]
+
+    stored_filename = build_stored_filename(original_filename, ext)
+    _, _, target_path = resolve_safe_target(canonical_usn, "photos", stored_filename, create_dir=True)
+    target_path.write_bytes(raw)
+
+    rel_path = f"{canonical_usn}/photos/{stored_filename}"
+    now = datetime.now(UTC)
+
+    old_paths_to_unlink: list[Path] = []
+    with _folder_lock(canonical_usn):
+        student = _find_student_by_usn(db, canonical_usn)
+        dyn_student_id = student.student_id if student else None
+        try:
+            folder = _get_or_create_folder(db, canonical_usn, roll_number, student)
+            prior_photos = (
+                db.query(StudentCredential)
+                .filter(
+                    StudentCredential.usn == canonical_usn,
+                    StudentCredential.category == "photos",
+                )
+                .order_by(StudentCredential.credential_id.asc())
+                .all()
+            )
+            old_rel_paths: list[str] = []
+            for old_cred in prior_photos:
+                old_rel_paths.append(old_cred.file_path)
+                try:
+                    old_paths_to_unlink.append(resolve_existing_file_path(old_cred))
+                except HTTPException:
+                    pass
+                db.delete(old_cred)
+
+            cred = StudentCredential(
+                folder_id=folder.folder_id,
+                usn=canonical_usn,
+                student_id=dyn_student_id,
+                category="photos",
+                original_filename=original_filename[:255],
+                stored_filename=stored_filename,
+                file_path=rel_path,
+                file_type=canonical_mime,
+                file_ext=ext,
+                file_size=file_size,
+                sha256=sha256_hex,
+                label=clean_label,
+                uploaded_by_id=user.user_id,
+                uploaded_by_name=user.name,
+                uploaded_by_role=user.role,
+                uploaded_at=now,
+                updated_at=now,
+                updated_by_id=user.user_id,
+                updated_by_name=user.name,
+            )
+            db.add(cred)
+            db.flush()
+            _write_credential_audit(
+                db,
+                user,
+                "credential.replace" if old_rel_paths else "credential.upload",
+                cred.credential_id,
+                ", ".join(old_rel_paths) if old_rel_paths else None,
+                rel_path,
+                reason=clean_label,
+            )
+            db.commit()
+            db.refresh(cred)
+        except Exception:
+            db.rollback()
+            target_path.unlink(missing_ok=True)
+            raise
+
+    for old_path in old_paths_to_unlink:
+        if old_path != target_path:
+            old_path.unlink(missing_ok=True)
+
+    return _serialize_credential(cred, dyn_student_id)
+
+
+def get_student_photo_response(db: Session, raw_usn: str) -> tuple[StudentCredential, Path, str]:
+    canonical_usn = normalize_student_usn(raw_usn)
+    rows = (
+        db.query(StudentCredential)
+        .filter(
+            StudentCredential.usn == canonical_usn,
+            StudentCredential.category == "photos",
+        )
+        .order_by(StudentCredential.uploaded_at.desc(), StudentCredential.credential_id.desc())
+        .all()
+    )
+    for cred in rows:
+        if _safe_cred_file_exists(cred):
+            target_path = resolve_existing_file_path(cred)
+            safe_name = sanitize_header_filename(cred.original_filename)
+            return cred, target_path, safe_name
+    raise HTTPException(404, f"Photo not found for USN '{canonical_usn}'")
+
+
+def delete_student_photo(db: Session, user: User, raw_usn: str) -> StudentPhotoDeleteOut:
+    canonical_usn = normalize_student_usn(raw_usn)
+    old_paths_to_unlink: list[Path] = []
+    with _folder_lock(canonical_usn):
+        rows = (
+            db.query(StudentCredential)
+            .execution_options(populate_existing=True)
+            .filter(
+                StudentCredential.usn == canonical_usn,
+                StudentCredential.category == "photos",
+            )
+            .all()
+        )
+        if not rows:
+            raise HTTPException(404, f"Photo not found for USN '{canonical_usn}'")
+
+        for cred in rows:
+            try:
+                old_paths_to_unlink.append(resolve_existing_file_path(cred))
+            except HTTPException:
+                pass
+            _write_credential_audit(
+                db,
+                user,
+                "credential.delete",
+                cred.credential_id,
+                cred.file_path,
+                None,
+            )
+            db.delete(cred)
+
+        try:
+            db.commit()
+        except StaleDataError as exc:
+            db.rollback()
+            raise HTTPException(404, f"Photo not found for USN '{canonical_usn}'") from exc
+
+    for old_path in old_paths_to_unlink:
+        old_path.unlink(missing_ok=True)
+
+    return StudentPhotoDeleteOut(
+        deleted=True,
+        usn=canonical_usn,
+        deleted_count=len(rows),
+    )

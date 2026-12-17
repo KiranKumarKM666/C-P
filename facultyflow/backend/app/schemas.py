@@ -236,6 +236,9 @@ class CredentialFolderSummaryOut(BaseModel):
     student_id: int | None = None
     counts: CredentialCountsOut
     last_uploaded_at: str | None = None
+    photo_credential_id: int | None = None
+    photo_url: str | None = None
+    photo_updated_at: str | None = None
 
 
 class CredentialFolderListOut(BaseModel):
@@ -266,6 +269,9 @@ class CredentialFolderDetailOut(BaseModel):
     storage_paths: CredentialStoragePathsOut
     counts: CredentialCountsOut
     sections: CredentialSectionsOut
+    photo_credential_id: int | None = None
+    photo_url: str | None = None
+    photo_updated_at: str | None = None
 
 
 class CredentialDeleteOut(BaseModel):
@@ -286,3 +292,162 @@ class CredentialRegistryOut(BaseModel):
     unique_students: int
     counts: CredentialCountsOut
     records: list[CredentialRegistryRecordOut]
+
+
+class StudentCredentialStudentOut(BaseModel):
+    student_id: int
+    usn: str
+    name: str
+    email: str | None = None
+    courses: list[str]
+    has_photo: bool
+    photo_credential_id: int | None = None
+    photo_url: str | None = None
+    photo_filename: str | None = None
+    photo_file_size: int | None = None
+    photo_updated_at: str | None = None
+
+
+class StudentCredentialStudentsListOut(BaseModel):
+    total_students: int
+    with_photo: int
+    missing_photo: int
+    sort_by: Literal["usn", "name"]
+    sort_dir: Literal["asc", "desc"]
+    students: list[StudentCredentialStudentOut]
+
+
+class StudentPhotoDeleteOut(BaseModel):
+    deleted: bool
+    usn: str
+    deleted_count: int
+
+
+# ─── Attendance Scan / Verify / Sync Schemas ─────────────────────────────────
+
+class AttendanceScanMatchedItem(BaseModel):
+    student_id: int
+    usn: str
+    name: str
+    token: str
+    status: str
+    source_location: str
+    reason: str | None = None
+
+
+class AttendanceScanUnmatchedItem(BaseModel):
+    token: str
+    proposed_status: str
+    source_location: str
+    error: str
+
+
+class AttendanceScanDuplicateItem(BaseModel):
+    token: str
+    proposed_status: str
+    source_location: str
+    error: str
+    student_id: int | None = None
+    usn: str | None = None
+
+
+class AttendanceScanConflictItem(BaseModel):
+    token: str
+    statuses: list[str]
+    source_location: str
+    error: str
+    student_id: int | None = None
+    usn: str | None = None
+
+
+class AttendanceScanCandidate(BaseModel):
+    student_id: int
+    usn: str
+    name: str
+
+
+class AttendanceScanAmbiguousItem(BaseModel):
+    token: str
+    proposed_status: str
+    source_location: str
+    candidates: list[AttendanceScanCandidate]
+
+
+class AttendanceScanSummary(BaseModel):
+    total_parsed: int
+    matched: int
+    present_count: int
+    absent_count: int
+    unmatched: int
+    duplicates: int
+    conflicts: int
+    ambiguous: int
+    can_commit: bool
+
+
+class AttendanceVerifyIn(BaseModel):
+    course_id: int
+    present_tokens: list[str] = Field(default_factory=list)
+    absent_tokens: list[str] = Field(default_factory=list)
+    resolutions: dict[str, int] = Field(default_factory=dict)
+    status_overrides: dict[str, Literal["Present", "Late", "On Duty", "Excused"]] = Field(default_factory=dict)
+
+
+class AttendanceVerifyOut(BaseModel):
+    course_id: int
+    present_tokens: list[str]
+    absent_tokens: list[str]
+    present_list: list[AttendanceScanMatchedItem]
+    absent_list: list[AttendanceScanMatchedItem]
+    unmatched: list[AttendanceScanUnmatchedItem]
+    duplicates: list[AttendanceScanDuplicateItem]
+    conflicts: list[AttendanceScanConflictItem]
+    ambiguous: list[AttendanceScanAmbiguousItem]
+    summary: AttendanceScanSummary
+
+
+class AttendanceScanOut(AttendanceVerifyOut):
+    source_type: Literal["txt", "csv", "xlsx"]
+    extracted_text: str
+
+
+class AttendanceSyncIn(BaseModel):
+    course_id: int
+    date: dt.date
+    period: int = Field(default=1, ge=1, le=10)
+    present_usns: list[str] = Field(default_factory=list)
+    absent_usns: list[str] = Field(default_factory=list)
+    resolutions: dict[str, int] = Field(default_factory=dict)
+    status_overrides: dict[str, Literal["Present", "Late", "On Duty", "Excused"]] = Field(default_factory=dict)
+    reason_by_usn: dict[str, str] = Field(default_factory=dict)
+    source_note: Optional[str] = "Attendance scan/quick sync"
+
+    @field_validator("date")
+    @classmethod
+    def not_future(cls, v: dt.date) -> dt.date:
+        if v > dt.date.today():
+            raise ValueError("Date cannot be in the future")
+        return v
+
+
+class AttendanceSyncRecordOut(BaseModel):
+    attendance_id: int
+    student_id: int
+    usn: str
+    name: str
+    period: int
+    status: str
+
+
+class AttendanceSyncOut(BaseModel):
+    course_id: int
+    date: str
+    period: int
+    present_saved: int
+    absent_saved: int
+    inserted: int
+    updated: int
+    total_synced: int
+    present_records: list[AttendanceSyncRecordOut]
+    absent_records: list[AttendanceSyncRecordOut]
+

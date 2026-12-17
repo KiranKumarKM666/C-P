@@ -1,5 +1,5 @@
 """Student Credentials API Router (USNs 066-137, Aadhaar / Photos / Documents)."""
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
@@ -14,6 +14,8 @@ from ..schemas import (
     CredentialFolderListOut,
     CredentialItemOut,
     CredentialRegistryOut,
+    StudentCredentialStudentsListOut,
+    StudentPhotoDeleteOut,
 )
 from ..services import student_credentials as cred_service
 
@@ -147,3 +149,69 @@ def delete_credential_file(
     user: Annotated[User, Depends(require_credential_staff)],
 ):
     return cred_service.delete_credential(db=db, user=user, credential_id=credential_id)
+
+
+@router.get("/students", response_model=StudentCredentialStudentsListOut)
+def list_credential_students(
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_credential_staff)],
+    search: Annotated[str | None, Query()] = None,
+    filter: Annotated[
+        Literal["all", "with_photo", "missing_photo", "with_files", "missing_aadhaar"],
+        Query(),
+    ] = "all",
+    sort_by: Annotated[Literal["usn", "name"], Query()] = "usn",
+    sort_dir: Annotated[Literal["asc", "desc"], Query()] = "asc",
+):
+    return cred_service.list_students_with_photos(
+        db,
+        search=search,
+        filter_mode=filter,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+
+
+@router.post("/students/{usn}/photo", status_code=201, response_model=CredentialItemOut)
+async def upload_student_photo(
+    usn: str,
+    file: Annotated[UploadFile, File(...)],
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_credential_staff)],
+    label: Annotated[str | None, Form()] = None,
+):
+    return await cred_service.upload_student_photo(
+        db=db,
+        user=user,
+        raw_usn=usn,
+        file=file,
+        label=label,
+    )
+
+
+@router.get("/students/{usn}/photo")
+def get_student_photo(
+    usn: str,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_credential_staff)],
+):
+    cred, fpath, safe_name = cred_service.get_student_photo_response(db, usn)
+    return FileResponse(
+        path=str(fpath),
+        media_type=cred.file_type,
+        filename=safe_name,
+        content_disposition_type="inline",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.delete("/students/{usn}/photo", response_model=StudentPhotoDeleteOut)
+def delete_student_photo(
+    usn: str,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_credential_staff)],
+):
+    return cred_service.delete_student_photo(db=db, user=user, raw_usn=usn)

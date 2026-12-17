@@ -49,8 +49,9 @@ export function CourseProvider({ children }) {
   };
 
   const selectedCourse = courses.find((c) => c.course_id === selectedCourseId) || courses[0] || null;
+  const activeCourseId = selectedCourse?.course_id || selectedCourseId;
   const selectedOffering =
-    offerings.find((o) => o.course_id === (selectedCourse?.course_id || selectedCourseId)) || offerings[0] || null;
+    offerings.find((o) => o.course_id === activeCourseId) || null;
 
   return (
     <CourseContext.Provider
