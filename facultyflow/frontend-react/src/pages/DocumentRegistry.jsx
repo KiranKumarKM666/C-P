@@ -81,6 +81,15 @@ export default function DocumentRegistry() {
     };
   }, [revokePreviewUrl]);
 
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") closePreview();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview]);
+
   const fetchRecords = useCallback(async () => {
     if (!authorized) return;
     setLoading(true);

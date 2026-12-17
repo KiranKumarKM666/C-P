@@ -67,6 +67,8 @@ export default function Attendance() {
   const [newUsn, setNewUsn] = useState("");
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
+  const [savingRollCall, setSavingRollCall] = useState(false);
+  const [lockingDate, setLockingDate] = useState(false);
 
   useEffect(() => {
     if (file && file.type?.startsWith("image/")) {
@@ -128,6 +130,7 @@ export default function Attendance() {
   }, [selectedCourseId]);
 
   const handleSaveRollCall = async () => {
+    setSavingRollCall(true);
     try {
       const payload = students.map((s) => ({
         student_id: s.student_id,
@@ -142,16 +145,21 @@ export default function Attendance() {
       loadAll();
     } catch (e) {
       setToast({ msg: e.message, type: "error" });
+    } finally {
+      setSavingRollCall(false);
     }
   };
 
   const handleLockDate = async () => {
+    setLockingDate(true);
     try {
       const res = await api(`/courses/${selectedCourseId}/attendance/lock?date=${date}`, { method: "POST" });
       setToast({ msg: `Locked ${res.locked} records for ${res.date}.`, type: "success" });
       loadAll();
     } catch (e) {
       setToast({ msg: e.message, type: "error" });
+    } finally {
+      setLockingDate(false);
     }
   };
 
@@ -615,9 +623,29 @@ export default function Attendance() {
             />
             <span>Lab</span>
           </label>
-          <button type="button" onClick={handleLockDate} className="btn-outline !min-h-[36px] !py-1 !px-3.5 !text-xs">
+          <span
+            className={`pill font-mono !text-[11px] tabular-nums ${
+              records.some((r) => r.is_locked)
+                ? "pill-neutral"
+                : records.length > 0
+                ? "pill-green"
+                : "pill-amber"
+            }`}
+          >
+            {records.some((r) => r.is_locked)
+              ? `P${period}: Locked`
+              : records.length > 0
+              ? `P${period}: ${records.length} Committed`
+              : `P${period}: Unmarked`}
+          </span>
+          <button
+            type="button"
+            disabled={lockingDate}
+            onClick={handleLockDate}
+            className="btn-outline !min-h-[36px] !py-1 !px-3.5 !text-xs"
+          >
             <IconLock className="w-3.5 h-3.5" />
-            <span>Lock Date</span>
+            <span>{lockingDate ? "Locking..." : "Lock Date"}</span>
           </button>
         </div>
       </div>
@@ -689,9 +717,14 @@ export default function Attendance() {
               >
                 Mark All Absent
               </button>
-              <button type="button" onClick={handleSaveRollCall} className="btn-primary !min-h-[36px] !py-1 !px-4 !text-xs">
+              <button
+                type="button"
+                disabled={savingRollCall}
+                onClick={handleSaveRollCall}
+                className="btn-primary !min-h-[36px] !py-1 !px-4 !text-xs"
+              >
                 <IconCheck className="w-3.5 h-3.5" />
-                <span>Save Attendance</span>
+                <span>{savingRollCall ? "Saving..." : "Save Attendance"}</span>
               </button>
             </div>
           </div>
@@ -1600,13 +1633,25 @@ export default function Attendance() {
                             placeholder="Mandatory reason"
                             className="field-input !min-h-[28px] !py-0.5 !text-[11px]"
                           />
-                          <button
-                            type="button"
-                            onClick={() => submitEdit(r.attendance_id)}
-                            className="btn-ink !min-h-[26px] !py-0.5 !px-2.5 !text-[11px]"
-                          >
-                            Save
-                          </button>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => submitEdit(r.attendance_id)}
+                              className="btn-ink !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditId(null);
+                                setEditReason("");
+                              }}
+                              className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <button
@@ -1615,6 +1660,7 @@ export default function Attendance() {
                           onClick={() => {
                             setEditId(r.attendance_id);
                             setEditStatus(r.status);
+                            setEditReason("");
                           }}
                           className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]"
                         >

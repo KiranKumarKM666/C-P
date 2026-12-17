@@ -20,26 +20,37 @@ export default function Dashboard() {
   const [allCoursesDash, setAllCoursesDash] = useState([]);
   const [hodDash, setHodDash] = useState(null);
   const [today, setToday] = useState({ date: "", periods: [] });
+  const [todayRecords, setTodayRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [riskFilter, setRiskFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("risk");
+  const [sortDir, setSortDir] = useState("desc");
   const [swapTarget, setSwapTarget] = useState(null);
   const [swapPeriod, setSwapPeriod] = useState(2);
   const [swapReason, setSwapReason] = useState("");
   const [toast, setToast] = useState({ msg: "", type: "success" });
 
   const loadAll = async () => {
+    setLoading(true);
     try {
-      const [d, allC, hd, t] = await Promise.all([
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const [d, allC, hd, t, recs] = await Promise.all([
         selectedCourseId ? api(`/dashboard?course_id=${selectedCourseId}`) : Promise.resolve(null),
         api("/dashboard").catch(() => []),
         api("/hod/dashboard").catch(() => null),
         api("/me/today").catch(() => ({ date: "", periods: [] })),
+        selectedCourseId ? api(`/attendance/records?course_id=${selectedCourseId}&date=${todayIso}`).catch(() => []) : Promise.resolve([]),
       ]);
       setDash(d);
       setAllCoursesDash(Array.isArray(allC) ? allC : []);
       setHodDash(hd);
       setToday(t);
+      setTodayRecords(Array.isArray(recs) ? recs : []);
     } catch (e) {
       setToast({ msg: e.message, type: "error" });
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -72,38 +83,75 @@ export default function Dashboard() {
   };
 
   const k = dash?.kpis || { total_students: 0, safe: 0, advisory: 0, critical: 0, avg_attendance: 0, avg_cie: 0 };
-  const rows = (dash?.students || []).filter((s) =>
-    `${s.usn} ${s.name}`.toLowerCase().includes(search.toLowerCase())
-  );
+  const riskRank = (s) => {
+    const lvl = s.risk_level || s.status || "";
+    if (lvl === "Red" || lvl === "Critical") return 3;
+    if (lvl === "Orange" || lvl === "Yellow" || lvl === "Advisory") return 2;
+    return 1;
+  };
+  const rows = (dash?.students || [])
+    .filter((s) => `${s.usn} ${s.name}`.toLowerCase().includes(search.toLowerCase()))
+    .filter((s) => {
+      if (riskFilter === "all") return true;
+      const r = riskRank(s);
+      if (riskFilter === "red") return r === 3;
+      if (riskFilter === "watch") return r === 2;
+      if (riskFilter === "green") return r === 1;
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      const dir = sortDir === "asc" ? 1 : -1;
+      if (sortBy === "risk") {
+        const diff = (riskRank(a) - riskRank(b)) * dir;
+        if (diff !== 0) return diff;
+        return (a.attendance_pct ?? 100) - (b.attendance_pct ?? 100);
+      }
+      if (sortBy === "attendance") return ((a.attendance_pct ?? -1) - (b.attendance_pct ?? -1)) * dir;
+      if (sortBy === "cie") return ((a.cie_pct ?? -1) - (b.cie_pct ?? -1)) * dir;
+      return String(a.usn || "").localeCompare(String(b.usn || "")) * dir;
+    });
+
+  const toggleSort = (col) => {
+    if (sortBy === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else {
+      setSortBy(col);
+      setSortDir(col === "usn" ? "asc" : "desc");
+    }
+  };
 
   const kpiTiles = [
     {
       label: "Total Roster",
-      val: k.total_students,
+      val: loading && !dash ? "…" : k.total_students,
       sub: `${k.safe} safe (≥85%)`,
       badge: "pill-green",
       Icon: IconUsers,
+      to: "/students",
     },
     {
       label: "Avg Attendance",
-      val: `${k.avg_attendance}%`,
+      val: loading && !dash ? "…" : `${k.avg_attendance}%`,
       sub: `${k.advisory + k.critical} below target`,
       badge: "pill-amber",
       Icon: IconCheckCircle,
+      to: "/attendance",
     },
     {
       label: "Avg CIE Score",
-      val: `${k.avg_cie}%`,
+      val: loading && !dash ? "…" : `${k.avg_cie}%`,
       sub: "Normalized",
       badge: "pill-neutral",
       Icon: IconChartBar,
+      to: "/academics",
     },
     {
       label: "Open Reviews",
-      val: (hodDash?.pending_correction_requests || 0) + (hodDash?.pending_advisories || 0),
+      val: loading && !hodDash ? "…" : (hodDash?.pending_correction_requests || 0) + (hodDash?.pending_advisories || 0),
       sub: `${hodDash?.open_interventions || 0} interventions`,
       badge: "pill-lilac",
       Icon: IconAlertTriangle,
+      to: "/deficits",
     },
   ];
 
@@ -135,8 +183,12 @@ export default function Dashboard() {
 
       {/* 4 Apple KPI Tiles */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {kpiTiles.map(({ label, val, sub, badge, Icon }) => (
-          <div key={label} className="editorial-card editorial-card-interactive p-4 space-y-2 min-w-0">
+        {kpiTiles.map(({ label, val, sub, badge, Icon, to }) => (
+          <Link
+            key={label}
+            to={to}
+            className="editorial-card editorial-card-interactive p-4 space-y-2 min-w-0 block no-underline"
+          >
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)] font-medium">
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -147,7 +199,7 @@ export default function Dashboard() {
             <div className="text-2xl sm:text-[28px] font-semibold tracking-tight tabular-nums text-[var(--ink)] leading-none pt-0.5">
               {val}
             </div>
-          </div>
+          </Link>
         ))}
       </div>
 
@@ -239,7 +291,11 @@ export default function Dashboard() {
             </div>
           ) : (
             <div className="space-y-2.5">
-              {today.periods.map((p) => (
+              {today.periods.map((p) => {
+                const isActiveCourseSlot = !p.course_id || p.course_id === selectedCourseId;
+                const periodMarked = isActiveCourseSlot && todayRecords.some((r) => Number(r.period) === Number(p.period));
+                const periodLocked = isActiveCourseSlot && todayRecords.some((r) => Number(r.period) === Number(p.period) && r.is_locked);
+                return (
                 <div
                   key={`${p.slot_id}-${p.period}`}
                   className="editorial-soft p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
@@ -249,6 +305,11 @@ export default function Dashboard() {
                       <span className="pill pill-lilac font-mono tabular-nums">
                         P{p.period}{p.is_lab ? `–${p.period_end} Lab` : ""}
                       </span>
+                      {isActiveCourseSlot && (
+                        <span className={`pill ${periodLocked ? "pill-neutral" : periodMarked ? "pill-green" : "pill-amber"}`}>
+                          {periodLocked ? "Locked" : periodMarked ? "Marked" : "Pending"}
+                        </span>
+                      )}
                       <span className="font-semibold text-sm text-[var(--ink)]">
                         {p.course_code} — {p.course_name}
                       </span>
@@ -279,7 +340,8 @@ export default function Dashboard() {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -350,9 +412,32 @@ export default function Dashboard() {
       {/* Student Standing vs 75% Cutoff Bar Table */}
       <section className="editorial-card overflow-hidden min-w-0">
         <div className="px-5 py-4 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-[18px] font-semibold tracking-tight text-[var(--ink)]">
-            Student Standing vs 75% Cutoff Bar
-          </h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-[18px] font-semibold tracking-tight text-[var(--ink)]">
+              Student Standing vs 75% Cutoff Bar
+            </h2>
+            <div className="flex flex-wrap gap-1 text-xs">
+              {[
+                { id: "all", label: "All" },
+                { id: "red", label: "Critical" },
+                { id: "watch", label: "Watch" },
+                { id: "green", label: "Safe" },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setRiskFilter(opt.id)}
+                  className={`px-2.5 py-1 rounded-full font-medium transition-colors ${
+                    riskFilter === opt.id
+                      ? "bg-[var(--ink)] text-[var(--ink-inverse)]"
+                      : "bg-[var(--bg-soft)] text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="relative w-full sm:w-64">
             <IconSearch className="w-3.5 h-3.5 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -364,15 +449,31 @@ export default function Dashboard() {
             />
           </div>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
           <table className="data-table">
             <thead>
               <tr>
-                <th>USN</th>
+                <th>
+                  <button type="button" onClick={() => toggleSort("usn")} className="font-semibold uppercase tracking-wider hover:text-[var(--ink)]">
+                    USN {sortBy === "usn" ? (sortDir === "asc" ? "↑" : "↓") : ""}
+                  </button>
+                </th>
                 <th>Student</th>
-                <th>Standing vs 75% Cutoff</th>
-                <th>CIE %</th>
-                <th>Risk</th>
+                <th>
+                  <button type="button" onClick={() => toggleSort("attendance")} className="font-semibold uppercase tracking-wider hover:text-[var(--ink)]">
+                    Standing vs 75% Cutoff {sortBy === "attendance" ? (sortDir === "asc" ? "↑" : "↓") : ""}
+                  </button>
+                </th>
+                <th>
+                  <button type="button" onClick={() => toggleSort("cie")} className="font-semibold uppercase tracking-wider hover:text-[var(--ink)]">
+                    CIE % {sortBy === "cie" ? (sortDir === "asc" ? "↑" : "↓") : ""}
+                  </button>
+                </th>
+                <th>
+                  <button type="button" onClick={() => toggleSort("risk")} className="font-semibold uppercase tracking-wider hover:text-[var(--ink)]">
+                    Risk {sortBy === "risk" ? (sortDir === "asc" ? "↑" : "↓") : ""}
+                  </button>
+                </th>
                 <th>Explainability Triggers</th>
               </tr>
             </thead>

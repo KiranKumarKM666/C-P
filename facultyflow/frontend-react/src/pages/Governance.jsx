@@ -44,6 +44,11 @@ export default function Governance({ defaultTab = "roster" }) {
   // Roster & Guardians
   const [students, setStudents] = useState([]);
   const [search, setSearch] = useState("");
+  const [rosterSortBy, setRosterSortBy] = useState("usn");
+  const [rosterSortDir, setRosterSortDir] = useState("asc");
+  const [confirmRemoveId, setConfirmRemoveId] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
+  const [downloadingReport, setDownloadingReport] = useState("");
   const [usn, setUsn] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -121,7 +126,38 @@ export default function Governance({ defaultTab = "roster" }) {
     loadAll();
   }, [selectedCourseId, offerings.length, isHod]);
 
-  const filtered = students.filter((s) => `${s.usn} ${s.name} ${s.email || ""}`.toLowerCase().includes(search.toLowerCase()));
+  const filtered = students
+    .filter((s) => `${s.usn} ${s.name} ${s.email || ""}`.toLowerCase().includes(search.toLowerCase()))
+    .slice()
+    .sort((a, b) => {
+      const dir = rosterSortDir === "asc" ? 1 : -1;
+      const valA = rosterSortBy === "name" ? String(a.name || "") : String(a.usn || "");
+      const valB = rosterSortBy === "name" ? String(b.name || "") : String(b.usn || "");
+      return valA.localeCompare(valB) * dir;
+    });
+
+  const toggleRosterSort = (col) => {
+    if (rosterSortBy === col) setRosterSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else {
+      setRosterSortBy(col);
+      setRosterSortDir("asc");
+    }
+  };
+
+  const handleDownloadReport = async (key, url, filename) => {
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setToast({ msg: "Start date cannot be after end date.", type: "error" });
+      return;
+    }
+    setDownloadingReport(key);
+    try {
+      await downloadBlob(url, filename);
+    } catch (err) {
+      setToast({ msg: err.message || "Failed to download report.", type: "error" });
+    } finally {
+      setDownloadingReport("");
+    }
+  };
   const currentItems = inbox?.[activeQueue]?.items || [];
 
   const tabs = [
@@ -262,14 +298,25 @@ export default function Governance({ defaultTab = "roster" }) {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>USN</th>
-                      <th>Full Name</th>
+                      <th>
+                        <button type="button" onClick={() => toggleRosterSort("usn")} className="font-semibold uppercase tracking-wider hover:text-[var(--ink)]">
+                          USN {rosterSortBy === "usn" ? (rosterSortDir === "asc" ? "↑" : "↓") : ""}
+                        </button>
+                      </th>
+                      <th>
+                        <button type="button" onClick={() => toggleRosterSort("name")} className="font-semibold uppercase tracking-wider hover:text-[var(--ink)]">
+                          Full Name {rosterSortBy === "name" ? (rosterSortDir === "asc" ? "↑" : "↓") : ""}
+                        </button>
+                      </th>
                       <th>Email Address</th>
                       <th className="text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((s) => (
+                    {filtered.map((s) => {
+                      const isConfirming = confirmRemoveId === s.student_id;
+                      const isRemoving = removingId === s.student_id;
+                      return (
                       <tr key={s.student_id}>
                         <td className="font-mono font-semibold tabular-nums whitespace-nowrap">{s.usn}</td>
                         <td className="font-medium text-[var(--ink)]">{s.name}</td>
@@ -284,27 +331,56 @@ export default function Governance({ defaultTab = "roster" }) {
                                 setName(s.name);
                                 setEmail(s.email || "");
                               }}
-                              className="btn-outline !min-h-[30px] !py-0.5 !px-2.5 !text-[11px]"
+                              className="btn-outline !min-h-[36px] !py-1 !px-3 !text-[11px]"
                             >
                               Edit
                             </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                api(`/courses/${selectedCourseId}/students/${s.student_id}`, { method: "DELETE" }).then(() => {
-                                  setToast({ msg: `Removed ${s.usn}`, type: "success" });
-                                  refreshCourses();
-                                  loadAll();
-                                })
-                              }
-                              className="btn-outline !min-h-[30px] !py-0.5 !px-2.5 !text-[11px] !text-[var(--pink-err-ink)]"
-                            >
-                              Remove
-                            </button>
+                            {isConfirming ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isRemoving}
+                                  onClick={async () => {
+                                    setRemovingId(s.student_id);
+                                    try {
+                                      await api(`/courses/${selectedCourseId}/students/${s.student_id}`, { method: "DELETE" });
+                                      setToast({ msg: `Removed ${s.usn}`, type: "success" });
+                                      setConfirmRemoveId(null);
+                                      refreshCourses();
+                                      loadAll();
+                                    } catch (err) {
+                                      setToast({ msg: err.message || `Failed to remove ${s.usn}`, type: "error" });
+                                    } finally {
+                                      setRemovingId(null);
+                                    }
+                                  }}
+                                  className="btn-outline !min-h-[36px] !py-1 !px-3 !text-[11px] !bg-[var(--pink-err-bg)] !text-[var(--pink-err-ink)]"
+                                >
+                                  {isRemoving ? "Removing..." : "Confirm"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isRemoving}
+                                  onClick={() => setConfirmRemoveId(null)}
+                                  className="btn-outline !min-h-[36px] !py-1 !px-2.5 !text-[11px]"
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRemoveId(s.student_id)}
+                                className="btn-outline !min-h-[36px] !py-1 !px-3 !text-[11px] !text-[var(--pink-err-ink)]"
+                              >
+                                Remove
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                     {filtered.length === 0 && (
                       <tr>
                         <td colSpan={4} className="text-center text-[var(--muted)] py-8 space-y-2.5">
@@ -384,10 +460,11 @@ export default function Governance({ defaultTab = "roster" }) {
                   )}
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">
+                  <label htmlFor="gov-usn" className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">
                     USN (Roll Number)
                   </label>
                   <input
+                    id="gov-usn"
                     required
                     value={usn}
                     onChange={(e) => setUsn(e.target.value)}
@@ -396,10 +473,11 @@ export default function Governance({ defaultTab = "roster" }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">
+                  <label htmlFor="gov-name" className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">
                     Full Name
                   </label>
                   <input
+                    id="gov-name"
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -408,10 +486,11 @@ export default function Governance({ defaultTab = "roster" }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">
+                  <label htmlFor="gov-email" className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">
                     Email (for Student Portal)
                   </label>
                   <input
+                    id="gov-email"
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -605,23 +684,33 @@ export default function Governance({ defaultTab = "roster" }) {
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
+                      disabled={downloadingReport === `${r.kind}-pdf`}
                       onClick={() =>
-                        downloadBlob(`/reports/${r.kind}?${p.toString()}&format=pdf`, `${selectedCourse?.course_code || "c"}_${r.kind}.pdf`)
+                        handleDownloadReport(
+                          `${r.kind}-pdf`,
+                          `/reports/${r.kind}?${p.toString()}&format=pdf`,
+                          `${selectedCourse?.course_code || "c"}_${r.kind}.pdf`
+                        )
                       }
                       className="btn-ink !min-h-[34px] !py-1 !px-3.5"
                     >
                       <IconDownload className="w-3.5 h-3.5" />
-                      <span>PDF</span>
+                      <span>{downloadingReport === `${r.kind}-pdf` ? "Downloading..." : "PDF"}</span>
                     </button>
                     <button
                       type="button"
+                      disabled={downloadingReport === `${r.kind}-xlsx`}
                       onClick={() =>
-                        downloadBlob(`/reports/${r.kind}?${p.toString()}&format=xlsx`, `${selectedCourse?.course_code || "c"}_${r.kind}.xlsx`)
+                        handleDownloadReport(
+                          `${r.kind}-xlsx`,
+                          `/reports/${r.kind}?${p.toString()}&format=xlsx`,
+                          `${selectedCourse?.course_code || "c"}_${r.kind}.xlsx`
+                        )
                       }
                       className="btn-outline !min-h-[34px] !py-1 !px-3.5"
                     >
                       <IconDownload className="w-3.5 h-3.5" />
-                      <span>Excel (.xlsx)</span>
+                      <span>{downloadingReport === `${r.kind}-xlsx` ? "Downloading..." : "Excel (.xlsx)"}</span>
                     </button>
                   </div>
                 </div>
@@ -633,27 +722,36 @@ export default function Governance({ defaultTab = "roster" }) {
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => downloadBlob(`/reports/attendance.csv?course_id=${selectedCourseId}`, "attendance.csv")}
+                disabled={downloadingReport === "csv-attendance"}
+                onClick={() =>
+                  handleDownloadReport("csv-attendance", `/reports/attendance.csv?course_id=${selectedCourseId}`, "attendance.csv")
+                }
                 className="btn-outline !min-h-[34px] !py-1 !px-3"
               >
                 <IconDownload className="w-3.5 h-3.5" />
-                <span>Attendance CSV</span>
+                <span>{downloadingReport === "csv-attendance" ? "Downloading..." : "Attendance CSV"}</span>
               </button>
               <button
                 type="button"
-                onClick={() => downloadBlob(`/reports/marks.csv?course_id=${selectedCourseId}`, "marks.csv")}
+                disabled={downloadingReport === "csv-marks"}
+                onClick={() =>
+                  handleDownloadReport("csv-marks", `/reports/marks.csv?course_id=${selectedCourseId}`, "marks.csv")
+                }
                 className="btn-outline !min-h-[34px] !py-1 !px-3"
               >
                 <IconDownload className="w-3.5 h-3.5" />
-                <span>Marks CSV</span>
+                <span>{downloadingReport === "csv-marks" ? "Downloading..." : "Marks CSV"}</span>
               </button>
               <button
                 type="button"
-                onClick={() => downloadBlob(`/reports/audit.csv?course_id=${selectedCourseId}`, "audit.csv")}
+                disabled={downloadingReport === "csv-audit"}
+                onClick={() =>
+                  handleDownloadReport("csv-audit", `/reports/audit.csv?course_id=${selectedCourseId}`, "audit.csv")
+                }
                 className="btn-outline !min-h-[34px] !py-1 !px-3"
               >
                 <IconDownload className="w-3.5 h-3.5" />
-                <span>Audit CSV</span>
+                <span>{downloadingReport === "csv-audit" ? "Downloading..." : "Audit CSV"}</span>
               </button>
             </div>
           </div>
@@ -717,13 +815,17 @@ export default function Governance({ defaultTab = "roster" }) {
                       <button
                         type="button"
                         onClick={async () => {
-                          await api(`/complaints/${c.complaint_id}/replies`, {
-                            method: "POST",
-                            body: { body: replyText[c.complaint_id] },
-                          });
-                          setReplyText({ ...replyText, [c.complaint_id]: "" });
-                          setToast({ msg: "Reply sent.", type: "success" });
-                          loadAll();
+                          try {
+                            await api(`/complaints/${c.complaint_id}/replies`, {
+                              method: "POST",
+                              body: { body: replyText[c.complaint_id] },
+                            });
+                            setReplyText({ ...replyText, [c.complaint_id]: "" });
+                            setToast({ msg: "Reply sent.", type: "success" });
+                            loadAll();
+                          } catch (err) {
+                            setToast({ msg: err.message || "Failed to send reply.", type: "error" });
+                          }
                         }}
                         className="btn-ink !min-h-[36px] !py-1 !px-3.5 shrink-0"
                       >

@@ -277,6 +277,15 @@ export default function StudentCredentials() {
     };
   }, [revokePreviewUrl]);
 
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") closePreview();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview]);
+
   const fetchFolders = useCallback(async () => {
     if (!authorized) return;
     setLoadingFolders(true);
