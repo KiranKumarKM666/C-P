@@ -242,6 +242,8 @@ def my_records(
             "course_name": course.course_name,
             "course_code": course.course_code,
             "semester": course.semester,
+            "faculty_id": course.faculty_id,
+            "faculty_name": course.faculty.name if course.faculty else None,
             "attendance_pct": row["attendance_pct"],
             "attendance_status": row["attendance_status"],
             "attended": row["attended"],

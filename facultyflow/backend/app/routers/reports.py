@@ -204,7 +204,7 @@ def hod_dashboard(
 ) -> dict[str, Any]:
     courses = (
         db.query(Course).all()
-        if user.role == "admin"
+        if user.role in ("admin", "hod")
         else db.query(Course).filter(Course.faculty_id == user.user_id).all()
     )
     total_students = 0

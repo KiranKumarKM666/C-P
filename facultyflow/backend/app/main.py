@@ -190,11 +190,13 @@ async def security_headers(request: Request, call_next) -> Response:  # type: ig
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
     response.headers.setdefault("Content-Security-Policy", _CSP_POLICY)
     path = request.url.path
     if path.startswith(("/api/auth/", "/auth/", "/api/student-credentials/", "/student-credentials/")):
         response.headers["Cache-Control"] = "no-store"
+    elif path.startswith("/api/") or path == "/api":
+        response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 

@@ -393,9 +393,11 @@ def test_unauthorized_principal_hides_nav_and_denies_access(live_server):
         )
         try:
             _login_via_ui(page_pri, base_url, "principal@college.edu", PRINCIPAL_PW)
-            page_pri.wait_for_url("**/dashboard", timeout=10000)
-            expect(page_pri.locator('[role="alert"]')).to_be_visible(timeout=10000)
+            page_pri.wait_for_url("**/admin", timeout=10000)
             expect(page_pri.get_by_role("link", name="Student Credentials")).to_have_count(0)
+
+            page_pri.goto(f"{base_url}/dashboard", wait_until="domcontentloaded")
+            expect(page_pri.locator('[role="alert"]')).to_be_visible(timeout=10000)
 
             page_pri.goto(f"{base_url}/credentials", wait_until="domcontentloaded")
             alert = page_pri.locator('[role="alert"]')

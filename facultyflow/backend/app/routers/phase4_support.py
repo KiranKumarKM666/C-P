@@ -6,7 +6,7 @@ import urllib.parse
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import (
@@ -89,6 +89,10 @@ class ComplaintReplyIn(BaseModel):
         if not cleaned:
             raise ValueError("Reply cannot be empty")
         return cleaned
+
+
+class ComplaintStatusIn(BaseModel):
+    status: Literal["Open", "In Review", "Resolved", "Closed"]
 
 
 class GuardianLinkIn(BaseModel):
@@ -309,17 +313,33 @@ def file_complaint(
     }
 
 
-def _can_access_complaint(cmp: Complaint, user: User) -> bool:
-    if user.role == "student":
-        return cmp.student_user_id == user.user_id
-    if user.role == "faculty":
+def _principal_exists(db: Session | None) -> bool:
+    if db is None:
         return False
-    if user.role == "admin":
+    return db.query(User.user_id).filter(User.role == "principal").first() is not None
+
+
+def _can_access_complaint(cmp: Complaint, user: User, db: Session | None = None) -> bool:
+    role = (user.role or "").strip().lower()
+    if role == "student":
+        return cmp.student_user_id == user.user_id
+    # Faculty can NEVER see private student complaints (especially not complaints about themselves)
+    if role == "faculty":
+        return False
+    if role == "principal":
+        if cmp.escalated_to == "Principal":
+            return True
+        if cmp.against_faculty_id and db is not None:
+            target = db.get(User, cmp.against_faculty_id)
+            if target and (target.role or "").strip().lower() in ("admin", "hod"):
+                return True
+        return False
+    # HOD (admin/hod) sees department complaints except ones about themselves.
+    # Escalated Principal complaints remain visible as HOD fallback when no principal account exists.
+    if role in ("admin", "hod"):
         if cmp.against_faculty_id == user.user_id:
             return False
-        return cmp.escalated_to != "Principal"
-    if user.role == "principal":
-        return cmp.escalated_to == "Principal"
+        return not (cmp.escalated_to == "Principal" and _principal_exists(db))
     return False
 
 
@@ -328,16 +348,23 @@ def list_complaints(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
 ) -> list[dict[str, Any]]:
-    if user.role == "faculty":
+    role = (user.role or "").strip().lower()
+    if role == "faculty":
         raise HTTPException(403, "Complaints are private and restricted to the student and authorized grievance handler")
+    if role not in ("student", "admin", "hod", "principal"):
+        raise HTTPException(403, "Access denied")
+    has_principal = _principal_exists(db)
     rows = db.query(Complaint).order_by(Complaint.created_at.desc()).all()
-    visible = [c for c in rows if _can_access_complaint(c, user)]
-    out = []
+    visible = [c for c in rows if _can_access_complaint(c, user, db)]
+    out: list[dict[str, Any]] = []
     for c in visible:
-        replies = db.query(ComplaintReply).filter(
-            ComplaintReply.complaint_id == c.complaint_id
-        ).order_by(ComplaintReply.created_at.asc()).all()
-        out.append({
+        replies = (
+            db.query(ComplaintReply)
+            .filter(ComplaintReply.complaint_id == c.complaint_id)
+            .order_by(ComplaintReply.created_at.asc())
+            .all()
+        )
+        item: dict[str, Any] = {
             "complaint_id": c.complaint_id,
             "reference_code": c.reference_code,
             "category": c.category,
@@ -355,7 +382,21 @@ def list_complaints(
                 }
                 for r in replies
             ],
-        })
+        }
+        if role in ("admin", "hod", "principal"):
+            stu_user = db.get(User, c.student_user_id)
+            stu_row = (
+                db.query(Student).filter(func.lower(Student.email) == stu_user.email.lower()).first()
+                if stu_user
+                else None
+            )
+            target_fac = db.get(User, c.against_faculty_id) if c.against_faculty_id else None
+            item["student_name"] = stu_user.name if stu_user else None
+            item["student_usn"] = stu_row.usn if stu_row else None
+            item["against_faculty_id"] = c.against_faculty_id
+            item["against_faculty_name"] = target_fac.name if target_fac else None
+            item["routed_via_fallback"] = bool(c.escalated_to == "Principal" and not has_principal)
+        out.append(item)
     return out
 
 
@@ -369,7 +410,7 @@ def reply_complaint(
     cmp = db.get(Complaint, complaint_id)
     if not cmp:
         raise HTTPException(404, "Complaint not found")
-    if not _can_access_complaint(cmp, user):
+    if not _can_access_complaint(cmp, user, db):
         raise HTTPException(403, "Forbidden: you are not an authorized handler for this complaint")
     rep = ComplaintReply(
         complaint_id=complaint_id,
@@ -377,13 +418,32 @@ def reply_complaint(
         sender_role=user.role,
         body=body.body.strip(),
     )
-    if user.role in ("admin", "principal") and cmp.status == "Open":
+    if (user.role or "").strip().lower() in ("admin", "hod", "principal") and cmp.status == "Open":
         cmp.status = "In Review"
     db.add(rep)
     db.flush()
     write_audit(db, user, "complaint.reply", "Complaint", complaint_id, None, user.role)
     db.commit()
     return {"reply_id": rep.reply_id, "complaint_id": complaint_id, "status": cmp.status}
+
+
+@router.patch("/complaints/{complaint_id}/status")
+def update_complaint_status(
+    complaint_id: int,
+    body: ComplaintStatusIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("admin", "principal"))],
+) -> dict[str, Any]:
+    cmp = db.get(Complaint, complaint_id)
+    if not cmp:
+        raise HTTPException(404, "Complaint not found")
+    if not _can_access_complaint(cmp, user, db):
+        raise HTTPException(403, "Forbidden: you are not an authorized handler for this complaint")
+    old_status = cmp.status
+    cmp.status = body.status
+    write_audit(db, user, "complaint.status", "Complaint", complaint_id, old_status, body.status)
+    db.commit()
+    return {"complaint_id": complaint_id, "old_status": old_status, "status": cmp.status}
 
 
 # ─── HOD 5-Queue Separated Inbox ──────────────────────────────────────────────
@@ -401,7 +461,7 @@ def hod_inbox(
     mark_corrs = db.query(CorrectionRequest).filter(CorrectionRequest.status == "Pending").all()
     hod_complaints = [
         c for c in db.query(Complaint).filter(Complaint.status.in_(["Open", "In Review"])).all()
-        if _can_access_complaint(c, user)
+        if _can_access_complaint(c, user, db)
     ]
     delegations = db.query(DelegatedEditPermission).filter(DelegatedEditPermission.status == "Granted").all()
     overrides = db.query(ScheduleOverride).filter(ScheduleOverride.status.in_(["Proposed", "Active"])).all()

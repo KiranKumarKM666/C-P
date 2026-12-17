@@ -1727,15 +1727,22 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!selectedOffering || !resFile) {
-                return setToast({ msg: "Select an offering and resource file first.", type: "error" });
+              if (!selectedCourseId && !selectedOffering) {
+                return setToast({ msg: "Select a course first.", type: "error" });
+              }
+              if (!resTitle.trim()) {
+                return setToast({ msg: "Enter a resource title first.", type: "error" });
+              }
+              if (!resFile) {
+                return setToast({ msg: "Choose a resource file to upload.", type: "error" });
               }
               const fd = new FormData();
-              fd.append("offering_id", String(selectedOffering.offering_id));
+              if (selectedOffering?.offering_id) fd.append("offering_id", String(selectedOffering.offering_id));
+              if (selectedCourseId) fd.append("course_id", String(selectedCourseId));
               fd.append("semester", String(selectedCourse?.semester || 3));
               fd.append("subject_code", selectedCourse?.course_code || "1BAI305");
               fd.append("resource_type", resType);
-              fd.append("title", resTitle);
+              fd.append("title", resTitle.trim());
               if (resType === "question_paper") fd.append("exam_year", String(examYear));
               fd.append("file", resFile);
               try {
@@ -1789,7 +1796,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
             <input
               ref={resFileInputRef}
               type="file"
-              accept=".pdf,.txt,.md,.csv"
+              accept=".pdf,.txt,.md,.csv,.doc,.docx,.ppt,.pptx,.xlsx,.png,.jpg,.jpeg,.webp"
               onChange={(e) => setResFile(e.target.files?.[0] || null)}
               required
               className="block w-full text-xs text-[var(--ink-body)] file:mr-2.5 file:py-1.5 file:px-3 file:rounded-full file:border file:border-[var(--border-strong)] file:text-xs file:font-medium file:bg-[var(--bg-surface)] file:text-[var(--ink)] hover:file:bg-[var(--bg-soft)] cursor-pointer"
@@ -1811,13 +1818,14 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                     <div className="font-semibold text-[var(--ink)] truncate">{r.title}</div>
                     <div className="text-[var(--muted)]">
                       {r.subject_code} • {r.resource_type}
+                      {r.file_ext ? ` (${r.file_ext})` : ""}
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={async () => {
                       try {
-                        await downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}.pdf`);
+                        await downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}${r.file_ext || ".pdf"}`);
                       } catch (err) {
                         setToast({ msg: err.message || "Failed to download resource.", type: "error" });
                       }

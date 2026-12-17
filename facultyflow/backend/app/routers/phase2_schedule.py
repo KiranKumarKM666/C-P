@@ -143,7 +143,7 @@ def _authorize_offering_actor(
     target_date: date,
     session_id: int | None = None,
 ) -> None:
-    if user.role == "admin":
+    if user.role in ("admin", "hod"):
         return
     if user.role == "faculty":
         if offering.faculty_id == user.user_id:
@@ -427,7 +427,7 @@ def my_today(
         span = max(0, sl.period_end - sl.period_start)
         eff_end = min(8, eff_period + span) if ov else sl.period_end
 
-        if eff_off_id not in off_ids and sl.offering_id not in off_ids and user.role != "admin":
+        if eff_off_id not in off_ids and sl.offering_id not in off_ids and user.role not in ("admin", "hod"):
             continue
 
         off = db.get(CourseOffering, eff_off_id)
@@ -772,7 +772,7 @@ async def preview_attendance_import(
         raise HTTPException(404, "Session not found")
     if (
         sess.status == "Locked"
-        and user.role != "admin"
+        and user.role not in ("admin", "hod")
         and not _has_active_delegation(db, user, sess.offering_id, sess.date, sess.session_id)
     ):
         raise HTTPException(403, "Session is locked")

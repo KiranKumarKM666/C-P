@@ -84,7 +84,7 @@ def create_course(
     _: Annotated[User, Depends(require_role("admin"))],
 ) -> dict[str, Any]:
     teacher = db.get(User, body.faculty_id)
-    if not teacher or teacher.role not in STAFF:
+    if not teacher or teacher.role not in ("faculty", "admin", "hod"):
         raise HTTPException(400, "Choose a valid faculty member")
     if db.query(Course).filter(Course.course_code == body.course_code.strip()).first():
         raise HTTPException(409, "Course code already exists")
@@ -240,7 +240,6 @@ def delete_student(
     s = db.get(Student, student_id)
     if not s or s.course_id != course_id:
         raise HTTPException(404, "Student not found in this course")
-
     for model in (
         AttendanceAuditLog,
         MarksAuditLog,

@@ -57,6 +57,26 @@ def init_db() -> None:
                 db.commit()
                 print("[DEPLOY] Seeded admin/faculty passwords synchronized explicitly.")
 
+            # Auto-provision a default CourseOffering for any Course missing one so resources/sessions never fail
+            from app.models import Course, CourseOffering
+            from app.seed import DEPARTMENT, SECTION, TERM
+
+            created_any = False
+            for c in db.query(Course).all():
+                if not db.query(CourseOffering).filter(CourseOffering.course_id == c.course_id).first():
+                    db.add(CourseOffering(
+                        course_id=c.course_id,
+                        department=DEPARTMENT,
+                        term=TERM,
+                        section=SECTION,
+                        faculty_id=c.faculty_id,
+                        policy_version="v1.0",
+                        lab_attendance_rule="single_session",
+                    ))
+                    created_any = True
+            if created_any:
+                db.commit()
+
             user_count = db.query(User).count()
         finally:
             db.close()

@@ -11,10 +11,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..auth import get_current_user, require_role
+from ..auth import get_course_for_user, get_current_user, require_role
 from ..database import get_db
 from ..models import (
     Assessment,
+    Course,
     CourseOffering,
     CourseResource,
     Mark,
@@ -24,6 +25,7 @@ from ..models import (
     User,
 )
 from ..sanitize import sanitize_text
+from ..seed import DEPARTMENT, SECTION, TERM
 from ..services import import_pipeline, policy_calc
 from .phase1_academic import write_audit
 from .phase2_schedule import _authorize_offering_actor, _ensure_tz
@@ -31,8 +33,12 @@ from .phase2_schedule import _authorize_offering_actor, _ensure_tz
 router = APIRouter(tags=["phase3-marks-resources"])
 STAFF = ("faculty", "admin")
 PRIVATE_RES_DIR = Path(__file__).resolve().parents[2] / "private_uploads" / "resources"
-ALLOWED_RES_EXTS = {".pdf", ".txt", ".md", ".csv"}
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+ALLOWED_RES_EXTS = {
+    ".pdf", ".txt", ".md", ".csv",
+    ".doc", ".docx", ".ppt", ".pptx", ".xlsx",
+    ".png", ".jpg", ".jpeg", ".webp",
+}
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
 class AssessmentIn(BaseModel):
@@ -339,44 +345,84 @@ def my_course_summary(
 
 @router.post("/resources", status_code=201)
 async def upload_resource(
-    offering_id: Annotated[int, Form(...)],
-    semester: Annotated[int, Form(...)],
-    subject_code: Annotated[str, Form(...)],
     resource_type: Annotated[str, Form(...)],
     title: Annotated[str, Form(...)],
     file: Annotated[UploadFile, File(...)],
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_role(*STAFF))],
+    offering_id: Annotated[int | None, Form()] = None,
+    course_id: Annotated[int | None, Form()] = None,
+    semester: Annotated[int | None, Form()] = None,
+    subject_code: Annotated[str | None, Form()] = None,
     exam_year: Annotated[int | None, Form()] = None,
     version: Annotated[str, Form()] = "v1",
 ) -> dict[str, Any]:
-    off = db.get(CourseOffering, offering_id)
+    off = db.get(CourseOffering, offering_id) if offering_id is not None else None
+    course: Course | None = None
+    if off is None and course_id is not None:
+        course = get_course_for_user(db, user, course_id)
+        off = db.query(CourseOffering).filter(CourseOffering.course_id == course.course_id).first()
+        if off is None:
+            off = CourseOffering(
+                course_id=course.course_id,
+                department=DEPARTMENT,
+                term=TERM,
+                section=SECTION,
+                faculty_id=course.faculty_id,
+                policy_version="v1.0",
+                lab_attendance_rule="single_session",
+            )
+            db.add(off)
+            db.flush()
+    if off is None and subject_code:
+        course = db.query(Course).filter(Course.course_code == subject_code.strip().upper()).first()
+        if course:
+            get_course_for_user(db, user, course.course_id)
+            off = db.query(CourseOffering).filter(CourseOffering.course_id == course.course_id).first()
+            if off is None:
+                off = CourseOffering(
+                    course_id=course.course_id,
+                    department=DEPARTMENT,
+                    term=TERM,
+                    section=SECTION,
+                    faculty_id=course.faculty_id,
+                    policy_version="v1.0",
+                    lab_attendance_rule="single_session",
+                )
+                db.add(off)
+                db.flush()
     if not off:
-        raise HTTPException(404, "Offering not found")
+        raise HTTPException(404, "Course offering not found")
     _authorize_offering_actor(db, user, off, datetime.now(UTC).date())
+    if course is None:
+        course = db.get(Course, off.course_id)
+
+    clean_title = sanitize_text(title, max_len=160)
+    if not clean_title:
+        raise HTTPException(400, "Resource title is required")
     if resource_type not in ("notes", "slides", "question_paper", "syllabus"):
         raise HTTPException(400, "Invalid resource_type")
     if resource_type == "question_paper" and not exam_year:
         raise HTTPException(400, "exam_year is required for question_paper resources")
 
-    ext = Path(file.filename or "file.txt").suffix.lower()
+    ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_RES_EXTS:
         raise HTTPException(400, f"Allowed file extensions: {', '.join(sorted(ALLOWED_RES_EXTS))}")
     raw = await file.read()
     if not raw or len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(400, "Resource file must be between 1 byte and 5 MB")
+        raise HTTPException(400, "Resource file must be between 1 byte and 10 MB")
 
     PRIVATE_RES_DIR.mkdir(parents=True, exist_ok=True)
     server_name = f"{uuid.uuid4()}{ext}"
     dest = PRIVATE_RES_DIR / server_name
     dest.write_bytes(raw)
 
-    clean_title = sanitize_text(title, max_len=160)
-    clean_code = sanitize_text(subject_code, max_len=30).upper()
+    eff_sem = semester if semester and semester > 0 else (course.semester if course else 3)
+    eff_code = sanitize_text(subject_code or (course.course_code if course else "GEN"), max_len=30).upper() or "GEN"
     res = CourseResource(
-        offering_id=offering_id,
-        semester=semester,
-        subject_code=clean_code,
+        offering_id=off.offering_id,
+        semester=eff_sem,
+        subject_code=eff_code,
         exam_year=exam_year,
         resource_type=resource_type,
         title=clean_title,
@@ -387,13 +433,16 @@ async def upload_resource(
     )
     db.add(res)
     db.flush()
-    write_audit(db, user, "resource.upload", "CourseResource", res.resource_id, None, f"{clean_code}:{resource_type}:{clean_title}")
+    write_audit(db, user, "resource.upload", "CourseResource", res.resource_id, None, f"{eff_code}:{resource_type}:{clean_title}")
     db.commit()
     return {
         "resource_id": res.resource_id,
+        "offering_id": off.offering_id,
+        "course_id": off.course_id,
         "title": res.title,
         "resource_type": res.resource_type,
         "exam_year": res.exam_year,
+        "file_ext": ext,
     }
 
 
@@ -405,27 +454,26 @@ def list_resources(
     subject_code: str | None = None,
     resource_type: str | None = None,
     exam_year: int | None = None,
+    course_id: int | None = None,
 ) -> list[dict[str, Any]]:
-    q = db.query(CourseResource).filter(CourseResource.is_published.is_(True))
+    q = (
+        db.query(CourseResource, CourseOffering)
+        .join(CourseOffering, CourseOffering.offering_id == CourseResource.offering_id)
+        .filter(CourseResource.is_published.is_(True))
+    )
     if user.role == "student":
         enrolled_cids = [
             s.course_id
             for s in db.query(Student).filter(func.lower(Student.email) == user.email.lower()).all()
         ]
-        off_ids = [
-            o.offering_id
-            for o in db.query(CourseOffering).filter(CourseOffering.course_id.in_(enrolled_cids)).all()
-        ] if enrolled_cids else []
-        if not off_ids:
+        if not enrolled_cids:
             return []
-        q = q.filter(CourseResource.offering_id.in_(off_ids))
+        q = q.filter(CourseOffering.course_id.in_(enrolled_cids))
     elif user.role == "faculty":
-        off_ids = [
-            o.offering_id
-            for o in db.query(CourseOffering).filter(CourseOffering.faculty_id == user.user_id).all()
-        ]
-        q = q.filter(CourseResource.offering_id.in_(off_ids)) if off_ids else q.filter(CourseResource.offering_id == -1)
+        q = q.filter(CourseOffering.faculty_id == user.user_id)
 
+    if course_id is not None:
+        q = q.filter(CourseOffering.course_id == course_id)
     if semester is not None:
         q = q.filter(CourseResource.semester == semester)
     if subject_code:
@@ -440,14 +488,17 @@ def list_resources(
         {
             "resource_id": r.resource_id,
             "offering_id": r.offering_id,
+            "course_id": o.course_id,
             "semester": r.semester,
             "subject_code": r.subject_code,
             "exam_year": r.exam_year,
             "resource_type": r.resource_type,
             "title": r.title,
             "version": r.version,
+            "file_ext": Path(r.file_path).suffix.lower(),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
         }
-        for r in rows
+        for r, o in rows
     ]
 
 
@@ -476,4 +527,10 @@ def download_resource(
     fpath = (PRIVATE_RES_DIR / res.file_path).resolve()
     if not str(fpath).startswith(str(PRIVATE_RES_DIR.resolve())) or not fpath.is_file():
         raise HTTPException(404, "Resource file missing from private store")
-    return FileResponse(path=str(fpath), filename=f"{res.subject_code}_{res.resource_type}{fpath.suffix}")
+    safe_title = "".join(ch if (ch.isalnum() or ch in ("-", "_", " ")) else "_" for ch in (res.title or "")).strip().replace(" ", "_")
+    dl_name = f"{safe_title or f'{res.subject_code}_{res.resource_type}'}{fpath.suffix}"
+    return FileResponse(
+        path=str(fpath),
+        filename=dl_name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )

@@ -123,6 +123,25 @@ def list_offerings(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_role(*STAFF))],
 ) -> list[dict[str, Any]]:
+    cq = db.query(Course)
+    if user.role == "faculty":
+        cq = cq.filter(Course.faculty_id == user.user_id)
+    created_any = False
+    for c in cq.all():
+        if not db.query(CourseOffering).filter(CourseOffering.course_id == c.course_id).first():
+            db.add(CourseOffering(
+                course_id=c.course_id,
+                department=DEPARTMENT,
+                term=TERM,
+                section=SECTION,
+                faculty_id=c.faculty_id,
+                policy_version="v1.0",
+                lab_attendance_rule="single_session",
+            ))
+            created_any = True
+    if created_any:
+        db.commit()
+
     q = db.query(CourseOffering, Course).join(Course, Course.course_id == CourseOffering.course_id)
     if user.role == "faculty":
         q = q.filter(CourseOffering.faculty_id == user.user_id)

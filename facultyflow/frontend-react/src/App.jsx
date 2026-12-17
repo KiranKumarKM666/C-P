@@ -165,6 +165,7 @@ function DefaultRedirect() {
   if (!token || !user) return <Navigate to="/login" replace />;
   const role = (user.role || "").trim().toLowerCase();
   if (role === "student") return <Navigate to="/student" replace />;
+  if (role === "principal") return <Navigate to="/admin" replace />;
   if (["admin", "hod", "faculty"].includes(role)) return <Navigate to="/dashboard" replace />;
   return <Navigate to="/login" replace />;
 }
@@ -186,7 +187,8 @@ export default function App() {
               <Route path="/deficits" element={<ProtectedLayout staffOnly><AcademicsCare defaultTab="advisories" /></ProtectedLayout>} />
               <Route path="/students" element={<ProtectedLayout staffOnly><Governance defaultTab="roster" /></ProtectedLayout>} />
               <Route path="/reports" element={<ProtectedLayout staffOnly><Governance defaultTab="reports" /></ProtectedLayout>} />
-              <Route path="/admin" element={<ProtectedLayout allowedRoles={["admin"]}><Governance defaultTab="inbox" /></ProtectedLayout>} />
+              <Route path="/admin" element={<ProtectedLayout allowedRoles={["admin", "hod", "principal"]}><Governance defaultTab="inbox" /></ProtectedLayout>} />
+              <Route path="/complaints" element={<ProtectedLayout allowedRoles={["admin", "hod", "principal"]}><Governance defaultTab="inbox" /></ProtectedLayout>} />
               <Route
                 path="/credentials"
                 element={
