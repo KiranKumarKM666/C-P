@@ -4,19 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FacultyFlow — Calm Academic Operations</title>
-    <script>
-      (function () {
-        try {
-          var raw = localStorage.getItem("ff_theme");
-          var pref = (raw === "light" || raw === "dark" || raw === "system") ? raw : "system";
-          var isDark = pref === "dark" || (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-          var root = document.documentElement;
-          if (isDark) root.classList.add("dark");
-          else root.classList.remove("dark");
-          root.style.colorScheme = isDark ? "dark" : "light";
-        } catch (e) {}
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

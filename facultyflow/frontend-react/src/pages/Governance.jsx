@@ -13,6 +13,7 @@ import {
   IconUsers,
 } from "../components/Icons";
 import ParentNotifications from "../components/ParentNotifications";
+import PasswordStrength from "../components/PasswordStrength";
 import { Toast } from "../components/Toast";
 import { useCourse } from "../context/CourseContext";
 
@@ -72,7 +73,6 @@ export default function Governance({ defaultTab = "roster" }) {
   const [complaints, setComplaints] = useState([]);
   const [replyText, setReplyText] = useState({});
   const [users, setUsers] = useState([]);
-  const [, setPolicies] = useState([]);
   const [settings, setSettings] = useState({ attendance_critical: 75, attendance_advisory: 85, cie_low: 40, cie_drop: 20 });
   const [cName, setCName] = useState("");
   const [cCode, setCCode] = useState("");
@@ -81,7 +81,7 @@ export default function Governance({ defaultTab = "roster" }) {
   const [uName, setUName] = useState("");
   const [uEmail, setUEmail] = useState("");
   const [uRole, setURole] = useState("faculty");
-  const [uPass, setUPass] = useState("faculty123");
+  const [uPass, setUPass] = useState("");
   const [editingUser, setEditingUser] = useState(null);
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState(null);
   const [deletingUserId, setDeletingUserId] = useState(null);
@@ -128,10 +128,9 @@ export default function Governance({ defaultTab = "roster" }) {
       setGuardianStudentId("");
     }
     if (isHod) {
-      const [ib, cmps, pols, us, pwr, st] = await Promise.all([
+      const [ib, cmps, us, pwr, st] = await Promise.all([
         api("/hod/inbox").catch(() => null),
         api("/complaints").catch(() => []),
-        api("/policies").catch(() => []),
         api("/users").catch(() => []),
         api("/auth/password-requests").catch(() => []),
         api("/settings").catch(() => null),
@@ -139,7 +138,6 @@ export default function Governance({ defaultTab = "roster" }) {
       if (seq !== loadSeqRef.current) return;
       setInbox(ib?.queues || {});
       setComplaints(cmps || []);
-      setPolicies(pols || []);
       const allUsers = us || [];
       setUsers(allUsers);
       setResetRequests(pwr || []);
@@ -279,7 +277,7 @@ export default function Governance({ defaultTab = "roster" }) {
                   </h2>
                 </div>
                 <div className="text-[12px] text-[var(--muted)] mt-0.5">
-                  {selectedCourse ? `${selectedCourse.course_code} — ${selectedCourse.course_name}` : "Active Course"} • Added students get Student Portal login (default password: <code className="font-mono text-[var(--ink-body)]">student123</code>)
+                  {selectedCourse ? `${selectedCourse.course_code} — ${selectedCourse.course_name}` : "Active Course"} • Added students receive Student Portal login with generated temporary credentials.
                 </div>
               </div>
               {courses.length > 1 && (
@@ -308,7 +306,7 @@ export default function Governance({ defaultTab = "roster" }) {
                     const res = await api(`/courses/${selectedCourseId}/students/demo`, { method: "POST" });
                     setToast({
                       msg: res.added
-                        ? `Added ${res.added} demo students (password: student123).`
+                        ? `Added ${res.added} demo students (temporary portal credentials provisioned).`
                         : "All 15 demo students are already enrolled in this course.",
                       type: "success",
                     });
@@ -491,7 +489,7 @@ export default function Governance({ defaultTab = "roster" }) {
                         body: { usn, name, email: email || undefined },
                       });
                       setToast({
-                        msg: `Enrolled ${res.usn}. Portal login: ${res.login_email} (pw: student123)`,
+                        msg: `Enrolled ${res.usn}. Portal login: ${res.login_email} (temporary credential provisioned).`,
                         type: "success",
                       });
                     }
@@ -1323,7 +1321,7 @@ export default function Governance({ defaultTab = "roster" }) {
               required
               value={cCode}
               onChange={(e) => setCCode(e.target.value)}
-              placeholder="Code (e.g., CS401)"
+              placeholder="Code (e.g., 1BAI305)"
               className="field-input font-mono"
             />
             <div className="grid grid-cols-2 gap-2.5">
@@ -1368,7 +1366,7 @@ export default function Governance({ defaultTab = "roster" }) {
                 setEditingUser(null);
                 setUName("");
                 setUEmail("");
-                setUPass("faculty123");
+                setUPass("");
                 loadAll();
               } catch (e2) {
                 setToast({ msg: e2.message, type: "error" });
@@ -1391,7 +1389,7 @@ export default function Governance({ defaultTab = "roster" }) {
               type="email"
               value={uEmail}
               onChange={(e) => setUEmail(e.target.value)}
-              placeholder="email@college.edu"
+              placeholder="faculty@bitm.edu"
               className="field-input"
             />
             <div className="grid grid-cols-2 gap-2.5">
@@ -1404,11 +1402,12 @@ export default function Governance({ defaultTab = "roster" }) {
                 type="password"
                 value={uPass}
                 onChange={(e) => setUPass(e.target.value)}
-                placeholder={editingUser ? "New password (optional)" : "Password"}
+                placeholder={editingUser ? "New password (optional)" : "Strong password (8+ chars)"}
                 className="field-input"
                 required={!editingUser}
               />
             </div>
+            {uPass && <PasswordStrength password={uPass} email={uEmail} />}
             <div className="flex gap-2">
               <button type="submit" className="btn-outline flex-1">
                 {editingUser ? "Save User" : "Create Account"}

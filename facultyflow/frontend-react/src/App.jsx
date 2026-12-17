@@ -1,20 +1,22 @@
-import { Component, useEffect, useState } from "react";
+import { Component, Suspense, lazy, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { api, clearAuth, getToken, getUser, setAuth } from "./api";
 import Chatbot from "./components/Chatbot";
 import Footer from "./components/Footer";
 import { IconAlertTriangle, IconShield } from "./components/Icons";
 import Navbar from "./components/Navbar";
+import { PageSkeleton } from "./components/Skeleton";
 import { CourseProvider } from "./context/CourseContext";
 import { ThemeProvider } from "./context/ThemeContext";
-import AcademicsCare from "./pages/AcademicsCare";
-import Attendance from "./pages/Attendance";
-import Dashboard from "./pages/Dashboard";
-import DocumentRegistry from "./pages/DocumentRegistry";
-import Governance from "./pages/Governance";
-import Login from "./pages/Login";
-import StudentCredentials from "./pages/StudentCredentials";
-import StudentPortal from "./pages/StudentPortal";
+
+const AcademicsCare = lazy(() => import("./pages/AcademicsCare"));
+const Attendance = lazy(() => import("./pages/Attendance"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const DocumentRegistry = lazy(() => import("./pages/DocumentRegistry"));
+const Governance = lazy(() => import("./pages/Governance"));
+const Login = lazy(() => import("./pages/Login"));
+const StudentCredentials = lazy(() => import("./pages/StudentCredentials"));
+const StudentPortal = lazy(() => import("./pages/StudentPortal"));
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -89,8 +91,9 @@ function ProtectedLayout({ children, staffOnly = false, allowedRoles = null }) {
     api("/auth/me")
       .then((u) => {
         if (!active || !u) return;
-        setAuth(token, u);
-        setVerifiedUser(u);
+        const nextUser = u.user || u;
+        setAuth(u.token || token, nextUser);
+        setVerifiedUser(nextUser);
       })
       .catch(() => {
         // 401 is handled inside api() by clearing auth and redirecting to /login.
@@ -143,8 +146,13 @@ function ProtectedLayout({ children, staffOnly = false, allowedRoles = null }) {
 
   return (
     <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)] text-[var(--ink)]">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <Navbar />
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">{children}</main>
+      <main id="main-content" tabIndex={-1} className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 outline-none">
+        {children}
+      </main>
       <Footer />
       <Chatbot />
     </div>
@@ -166,37 +174,39 @@ export default function App() {
     <ThemeProvider>
       <ErrorBoundary>
         <CourseProvider>
-          <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/dashboard" element={<ProtectedLayout staffOnly><Dashboard /></ProtectedLayout>} />
-            <Route path="/attendance" element={<ProtectedLayout staffOnly><Attendance /></ProtectedLayout>} />
-            <Route path="/academics" element={<ProtectedLayout staffOnly><AcademicsCare /></ProtectedLayout>} />
-            <Route path="/governance" element={<ProtectedLayout staffOnly><Governance /></ProtectedLayout>} />
-            {/* Clean aliases so bookmarked legacy URLs open directly into the unified flow */}
-            <Route path="/marks" element={<ProtectedLayout staffOnly><AcademicsCare defaultTab="marks" /></ProtectedLayout>} />
-            <Route path="/deficits" element={<ProtectedLayout staffOnly><AcademicsCare defaultTab="advisories" /></ProtectedLayout>} />
-            <Route path="/students" element={<ProtectedLayout staffOnly><Governance defaultTab="roster" /></ProtectedLayout>} />
-            <Route path="/reports" element={<ProtectedLayout staffOnly><Governance defaultTab="reports" /></ProtectedLayout>} />
-            <Route path="/admin" element={<ProtectedLayout allowedRoles={["admin"]}><Governance defaultTab="inbox" /></ProtectedLayout>} />
-            <Route
-              path="/credentials"
-              element={
-                <ProtectedLayout allowedRoles={["admin", "hod", "faculty"]}>
-                  <StudentCredentials />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/document-registry"
-              element={
-                <ProtectedLayout allowedRoles={["admin", "hod", "faculty"]}>
-                  <DocumentRegistry />
-                </ProtectedLayout>
-              }
-            />
-            <Route path="/student" element={<ProtectedLayout><StudentPortal /></ProtectedLayout>} />
-            <Route path="*" element={<DefaultRedirect />} />
-          </Routes>
+          <Suspense fallback={<PageSkeleton />}>
+            <Routes>
+              <Route path="/login" element={<Login />} />
+              <Route path="/dashboard" element={<ProtectedLayout staffOnly><Dashboard /></ProtectedLayout>} />
+              <Route path="/attendance" element={<ProtectedLayout staffOnly><Attendance /></ProtectedLayout>} />
+              <Route path="/academics" element={<ProtectedLayout staffOnly><AcademicsCare /></ProtectedLayout>} />
+              <Route path="/governance" element={<ProtectedLayout staffOnly><Governance /></ProtectedLayout>} />
+              {/* Clean aliases so bookmarked legacy URLs open directly into the unified flow */}
+              <Route path="/marks" element={<ProtectedLayout staffOnly><AcademicsCare defaultTab="marks" /></ProtectedLayout>} />
+              <Route path="/deficits" element={<ProtectedLayout staffOnly><AcademicsCare defaultTab="advisories" /></ProtectedLayout>} />
+              <Route path="/students" element={<ProtectedLayout staffOnly><Governance defaultTab="roster" /></ProtectedLayout>} />
+              <Route path="/reports" element={<ProtectedLayout staffOnly><Governance defaultTab="reports" /></ProtectedLayout>} />
+              <Route path="/admin" element={<ProtectedLayout allowedRoles={["admin"]}><Governance defaultTab="inbox" /></ProtectedLayout>} />
+              <Route
+                path="/credentials"
+                element={
+                  <ProtectedLayout allowedRoles={["admin", "hod", "faculty"]}>
+                    <StudentCredentials />
+                  </ProtectedLayout>
+                }
+              />
+              <Route
+                path="/document-registry"
+                element={
+                  <ProtectedLayout allowedRoles={["admin", "hod", "faculty"]}>
+                    <DocumentRegistry />
+                  </ProtectedLayout>
+                }
+              />
+              <Route path="/student" element={<ProtectedLayout><StudentPortal /></ProtectedLayout>} />
+              <Route path="*" element={<DefaultRedirect />} />
+            </Routes>
+          </Suspense>
         </CourseProvider>
       </ErrorBoundary>
     </ThemeProvider>

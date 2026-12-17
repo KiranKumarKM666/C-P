@@ -135,7 +135,7 @@ export default function Chatbot() {
   const quickPrompts =
     user.role === "student"
       ? ["My attendance & recovery math", "My complaints", "Attendance eligibility policy"]
-      : ["Students below 75% attendance", "Which students are at risk?", "Draft parent update for Asha"];
+      : ["Students below 75% attendance", "Which students are at risk?", "Draft parent update for 3BR25AI066"];
 
   return (
     <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40">

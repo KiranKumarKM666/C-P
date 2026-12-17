@@ -15,6 +15,8 @@ import {
   IconUser,
   IconX,
 } from "../components/Icons";
+import Modal from "../components/Modal";
+import { CardSkeleton } from "../components/Skeleton";
 import { Toast } from "../components/Toast";
 
 const ALLOWED_ROLES = new Set(["admin", "hod", "faculty"]);
@@ -282,20 +284,6 @@ export default function StudentCredentials() {
       revokePreviewUrl();
     };
   }, [revokePreviewUrl]);
-
-  useEffect(() => {
-    if (!preview) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e) => {
-      if (e.key === "Escape") closePreview();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [preview, closePreview]);
 
   const fetchFolders = useCallback(async () => {
     if (!authorized) return;
@@ -762,8 +750,10 @@ export default function StudentCredentials() {
           </div>
 
           {loadingDetail && !folderDetail ? (
-            <div className="editorial-card p-8 text-center text-xs text-[var(--muted)]">
-              Loading folder {activeUsn}...
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <CardSkeleton lines={4} />
+              <CardSkeleton lines={4} />
+              <CardSkeleton lines={4} />
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
@@ -1087,8 +1077,10 @@ export default function StudentCredentials() {
             )}
 
             {loadingStudents && studentsData.students.length === 0 ? (
-              <div className="editorial-card p-6 text-center text-xs text-[var(--muted)]">
-                Loading enrolled students...
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <CardSkeleton lines={3} />
+                <CardSkeleton lines={3} />
+                <CardSkeleton lines={3} />
               </div>
             ) : studentsData.students.length === 0 ? (
               <div
@@ -1216,8 +1208,11 @@ export default function StudentCredentials() {
             </div>
 
             {loadingFolders && folders.length === 0 ? (
-              <div className="editorial-card p-8 text-center text-xs text-[var(--muted)]">
-                Loading student folders (066–137)...
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <CardSkeleton lines={2} />
+                <CardSkeleton lines={2} />
+                <CardSkeleton lines={2} />
+                <CardSkeleton lines={2} />
               </div>
             ) : filteredFolders.length === 0 ? (
               <div className="editorial-card p-8 text-center text-xs text-[var(--muted)]">
@@ -1316,18 +1311,15 @@ export default function StudentCredentials() {
       )}
 
       {/* Authenticated File Preview Modal */}
-      {preview && (
-        <div
-          data-testid="preview-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Preview ${preview.filename}`}
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closePreview();
-          }}
-        >
-          <div className="editorial-card w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden animate-reveal shadow-float">
+      <Modal
+        open={Boolean(preview)}
+        onClose={closePreview}
+        testId="preview-modal"
+        ariaLabel={preview ? `Preview ${preview.filename}` : "File Preview"}
+        maxWidthClass="max-w-4xl"
+      >
+        {preview && (
+          <>
             <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-material-thick)] flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-semibold text-sm text-[var(--ink)] truncate">{preview.filename}</div>
@@ -1397,9 +1389,9 @@ export default function StudentCredentials() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

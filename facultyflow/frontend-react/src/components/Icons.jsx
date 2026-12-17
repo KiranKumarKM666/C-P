@@ -329,6 +329,15 @@ export function IconCalendar(props) {
   );
 }
 
+export function IconClock(props) {
+  return (
+    <SvgBase {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5v4.5l3 2" />
+    </SvgBase>
+  );
+}
+
 export function IconSend(props) {
   return (
     <SvgBase {...props}>

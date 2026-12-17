@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, getLocalISODate } from "../api";
 import {
   IconAlertTriangle,
@@ -11,10 +11,13 @@ import {
   IconSearch,
   IconUsers,
 } from "../components/Icons";
+import { TableSkeleton } from "../components/Skeleton";
+import TimetableView from "../components/TimetableView";
 import { Toast } from "../components/Toast";
 import { useCourse } from "../context/CourseContext";
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const { courses, offerings, selectedCourseId, selectedCourse, selectCourse } = useCourse();
   const [dash, setDash] = useState(null);
   const [allCoursesDash, setAllCoursesDash] = useState([]);
@@ -221,6 +224,27 @@ export default function Dashboard() {
         ))}
       </div>
 
+      {/* Authoritative Weekly & Today BITM AI & ML Sem III B Timetable */}
+      <TimetableView
+        todayData={today}
+        selectedCourseCode={selectedCourse?.course_code || ""}
+        allowStaffActions
+        onAttendSlot={(slot) => {
+          const matchedOff = offerings.find((o) => o.offering_id === slot.offering_id);
+          const cid =
+            slot.course_id ??
+            matchedOff?.course_id ??
+            courses.find((c) => c.course_code === slot.course_code)?.course_id;
+          if (cid) selectCourse(cid);
+          navigate("/attendance");
+        }}
+        onSwapSlot={(slot) => {
+          setSwapTarget(slot);
+          setSwapPeriod((slot.period || slot.period_start) === 1 ? 2 : 1);
+          setSwapReason("");
+        }}
+      />
+
       {/* Course Breakdown Across All Assigned Courses */}
       {allCoursesDash.length > 0 && (
         <section className="space-y-3 min-w-0">
@@ -338,7 +362,7 @@ export default function Dashboard() {
                         </span>
                       )}
                       <span className="font-semibold text-sm text-[var(--ink)]">
-                        {p.course_code} — {p.course_name}
+                        {p.display_code ? `${p.display_code} — ${p.course_name}` : p.course_name}
                       </span>
                       {p.is_swapped && (
                         <span className="pill pill-amber tabular-nums">
@@ -347,7 +371,7 @@ export default function Dashboard() {
                       )}
                     </div>
                     <div className="text-[var(--muted)] mt-1">
-                      Room {p.room} • {p.actual_faculty_name} {p.swap_reason ? `• ${p.swap_reason}` : ""}
+                      Room {p.room} • {p.staff_display || "—"} {p.swap_reason ? `• ${p.swap_reason}` : ""}
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2 shrink-0">
@@ -510,6 +534,11 @@ export default function Dashboard() {
             />
           </div>
         </div>
+        {loading && !dash ? (
+          <div className="p-5">
+            <TableSkeleton rows={5} />
+          </div>
+        ) : (
         <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
           <table className="data-table">
             <thead>
@@ -596,6 +625,7 @@ export default function Dashboard() {
             </tbody>
           </table>
         </div>
+        )}
       </section>
     </div>
   );

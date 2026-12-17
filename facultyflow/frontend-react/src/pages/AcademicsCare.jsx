@@ -344,11 +344,13 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
             ].map((t) => (
               <button
                 key={t.id}
+                id={`academics-tab-${t.id}`}
                 type="button"
                 role="tab"
                 aria-selected={tab === t.id}
+                aria-controls={`academics-panel-${t.id}`}
                 onClick={() => setTab(t.id)}
-                className={`px-3.5 py-1.5 rounded-full whitespace-nowrap transition-all border ${
+                className={`px-3.5 py-2 sm:py-1.5 rounded-full whitespace-nowrap transition-all border ${
                   tab === t.id
                     ? "bg-[var(--bg-surface)] text-[var(--ink)] border-[var(--border)] shadow-sm font-semibold"
                     : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
@@ -363,7 +365,12 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
 
       {/* TAB 1: Internal Marks & CIE Management */}
       {tab === "marks" && (
-        <div className="space-y-6">
+        <div
+          id="academics-panel-marks"
+          role="tabpanel"
+          aria-labelledby="academics-tab-marks"
+          className="space-y-6"
+        >
           <div className="grid lg:grid-cols-12 gap-5 items-start">
             {/* LEFT: Record Assessment Marks */}
             <form onSubmit={handleSaveBatch} className="lg:col-span-7 editorial-card overflow-hidden min-w-0">
@@ -1070,7 +1077,12 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
 
       {/* TAB 2: Advisories & Closed-Loop Interventions */}
       {tab === "advisories" && (
-        <div className="space-y-5">
+        <div
+          id="academics-panel-advisories"
+          role="tabpanel"
+          aria-labelledby="academics-tab-advisories"
+          className="space-y-5"
+        >
           <div className="grid lg:grid-cols-2 gap-5">
             <div className="editorial-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="text-xs space-y-2 min-w-0">
@@ -1441,7 +1453,12 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
 
       {/* TAB 3: Opt-In Parent / Student Outreach */}
       {tab === "outreach" && (
-        <div className="grid lg:grid-cols-2 gap-5 text-xs">
+        <div
+          id="academics-panel-outreach"
+          role="tabpanel"
+          aria-labelledby="academics-tab-outreach"
+          className="grid lg:grid-cols-2 gap-5 text-xs"
+        >
           <div className="editorial-card p-5 space-y-3 min-w-0">
             <div className="text-[17px] font-semibold tracking-tight text-[var(--ink)] tabular-nums">
               Select Flagged Recipients ({selectedIds.length})
@@ -1701,7 +1718,12 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
 
       {/* TAB 4: Private Notes & PYQs */}
       {tab === "resources" && (
-        <div className="grid lg:grid-cols-2 gap-5 text-xs">
+        <div
+          id="academics-panel-resources"
+          role="tabpanel"
+          aria-labelledby="academics-tab-resources"
+          className="grid lg:grid-cols-2 gap-5 text-xs"
+        >
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -1711,7 +1733,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
               const fd = new FormData();
               fd.append("offering_id", String(selectedOffering.offering_id));
               fd.append("semester", String(selectedCourse?.semester || 3));
-              fd.append("subject_code", selectedCourse?.course_code || "CS301");
+              fd.append("subject_code", selectedCourse?.course_code || "1BAI305");
               fd.append("resource_type", resType);
               fd.append("title", resTitle);
               if (resType === "question_paper") fd.append("exam_year", String(examYear));

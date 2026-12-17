@@ -11,6 +11,8 @@ import {
   IconSearch,
   IconX,
 } from "../components/Icons";
+import Modal from "../components/Modal";
+import { TableSkeleton } from "../components/Skeleton";
 import { Toast } from "../components/Toast";
 import { isCredentialAuthorized, toApiPath } from "./StudentCredentials";
 
@@ -85,20 +87,6 @@ export default function DocumentRegistry() {
       revokePreviewUrl();
     };
   }, [revokePreviewUrl]);
-
-  useEffect(() => {
-    if (!preview) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e) => {
-      if (e.key === "Escape") closePreview();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [preview, closePreview]);
 
   const fetchRecords = useCallback(async () => {
     if (!authorized) return;
@@ -320,9 +308,7 @@ export default function DocumentRegistry() {
 
       {/* Records List */}
       {loading && records.length === 0 ? (
-        <div className="editorial-card p-8 text-center text-xs text-[var(--muted)]">
-          Loading document registry...
-        </div>
+        <TableSkeleton rows={6} />
       ) : filteredRecords.length === 0 ? (
         <div className="editorial-card p-8 text-center space-y-2" data-testid="registry-empty">
           <div className="w-10 h-10 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)] mx-auto flex items-center justify-center text-[var(--muted)]">
@@ -489,17 +475,14 @@ export default function DocumentRegistry() {
       )}
 
       {/* Preview Modal */}
-      {preview && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Preview ${preview.filename}`}
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closePreview();
-          }}
-        >
-          <div className="editorial-card max-w-4xl w-full max-h-[90dvh] flex flex-col overflow-hidden animate-reveal shadow-float">
+      <Modal
+        open={Boolean(preview)}
+        onClose={closePreview}
+        ariaLabel={preview ? `Preview ${preview.filename}` : "Preview"}
+        maxWidthClass="max-w-4xl"
+      >
+        {preview && (
+          <>
             <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-material-thick)] flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-semibold text-sm text-[var(--ink)] truncate">{preview.filename}</div>
@@ -551,9 +534,9 @@ export default function DocumentRegistry() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

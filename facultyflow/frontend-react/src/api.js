@@ -50,14 +50,26 @@ function formatErrorDetail(detail) {
   return JSON.stringify(detail);
 }
 
-export function setAuth(token, user) {
+export function setAuth(token, user, options = {}) {
   const prevToken = sessionStorage.getItem("ff_token") || localStorage.getItem("ff_token");
   const prevUserRaw = sessionStorage.getItem("ff_user") || localStorage.getItem("ff_user");
   const nextUserRaw = JSON.stringify(user);
+  const keepRemembered =
+    options.remember !== undefined
+      ? Boolean(options.remember)
+      : Boolean(localStorage.getItem("ff_token"));
+
   sessionStorage.setItem("ff_token", token);
   sessionStorage.setItem("ff_user", nextUserRaw);
-  localStorage.setItem("ff_token", token);
-  localStorage.setItem("ff_user", nextUserRaw);
+
+  if (keepRemembered) {
+    localStorage.setItem("ff_token", token);
+    localStorage.setItem("ff_user", nextUserRaw);
+  } else {
+    localStorage.removeItem("ff_token");
+    localStorage.removeItem("ff_user");
+  }
+
   if (prevToken !== token || prevUserRaw !== nextUserRaw) {
     notifyAuthChanged();
   }
@@ -100,7 +112,13 @@ export async function api(path, opts = {}) {
       headers,
       signal: opts.signal || controller.signal,
     });
-    if (res.status === 401 && path !== "/auth/login") {
+    if (
+      res.status === 401 &&
+      path !== "/auth/login" &&
+      path !== "/auth/register" &&
+      path !== "/invitations/accept" &&
+      path !== "/auth/forgot-password"
+    ) {
       clearAuth();
       if (window.location.pathname !== "/login") window.location.href = "/login";
       throw new Error("Session expired. Please sign in again.");
@@ -149,13 +167,21 @@ export async function downloadBlob(path, fallbackFilename) {
   URL.revokeObjectURL(url);
 }
 
+export function csvEscape(value) {
+  let str = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
 export function downloadErrorsCsv(errors, filename = "import_errors.csv") {
   const header = "row_or_line,token,error\n";
   const rows = (errors || []).map((e) => {
-    const loc = e.row ?? e.line ?? "";
-    const tok = String(e.usn ?? e.token ?? "").replace(/"/g, '""');
-    const msg = String(e.error ?? "").replace(/"/g, '""');
-    return `${loc},"${tok}","${msg}"`;
+    const loc = csvEscape(e.row ?? e.line ?? "");
+    const tok = csvEscape(e.usn ?? e.token ?? "");
+    const msg = csvEscape(e.error ?? "");
+    return `${loc},${tok},${msg}`;
   });
   const blob = new Blob([header + rows.join("\n")], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);

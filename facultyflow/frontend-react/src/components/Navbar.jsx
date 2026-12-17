@@ -21,6 +21,8 @@ import {
   IconUsers,
   IconX,
 } from "./Icons";
+import Modal from "./Modal";
+import PasswordStrength, { evaluatePasswordStrength } from "./PasswordStrength";
 
 const THEME_META = {
   light: { label: "Light", Icon: IconSun },
@@ -37,7 +39,15 @@ export default function Navbar() {
   const { theme, setTheme, cycleTheme } = useTheme();
 
   const [profileOpen, setProfileOpen] = useState(false);
-  const [profile, setProfile] = useState({ name: user?.name || "", email: user?.email || "", password: "" });
+  const [profile, setProfile] = useState({
+    name: user?.name || "",
+    email: user?.email || "",
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
   const [profileErr, setProfileErr] = useState("");
 
@@ -50,20 +60,6 @@ export default function Navbar() {
       window.removeEventListener("storage", syncUser);
     };
   }, []);
-
-  useEffect(() => {
-    if (!profileOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e) => {
-      if (e.key === "Escape") setProfileOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [profileOpen]);
 
   const logout = () => {
     clearAuth();
@@ -120,27 +116,81 @@ export default function Navbar() {
   if (!user) return null;
 
   const openProfile = () => {
-    setProfile({ name: user.name, email: user.email, password: "" });
+    setProfile({
+      name: user.name || "",
+      email: user.email || "",
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
+    });
+    setShowNewPw(false);
     setProfileMsg("");
     setProfileErr("");
     setProfileOpen(true);
   };
 
+  const emailChanged =
+    profile.email.trim().toLowerCase() !== String(user?.email || "").trim().toLowerCase();
+  const wantsPasswordChange = Boolean(profile.newPassword);
+
   const saveProfile = async (e) => {
     e.preventDefault();
     setProfileErr("");
     setProfileMsg("");
+
+    const trimmedName = profile.name.trim();
+    const trimmedEmail = profile.email.trim().toLowerCase();
+    if (trimmedName.length < 2) {
+      setProfileErr("Full name must be at least 2 characters.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setProfileErr("Enter a valid email address.");
+      return;
+    }
+    if (wantsPasswordChange) {
+      const check = evaluatePasswordStrength(profile.newPassword, trimmedEmail);
+      if (!check.valid) {
+        setProfileErr("New password does not meet the strength requirements.");
+        return;
+      }
+      if (profile.newPassword !== profile.confirmPassword) {
+        setProfileErr("New password and confirmation do not match.");
+        return;
+      }
+    }
+    if ((emailChanged || wantsPasswordChange) && !profile.currentPassword) {
+      setProfileErr("Enter your current password to change email or password.");
+      return;
+    }
+
+    setProfileSaving(true);
     try {
-      const body = { name: profile.name, email: profile.email };
-      if (profile.password) body.password = profile.password;
-      const updated = await api("/auth/me", { method: "PUT", body });
-      setAuth(getToken(), updated);
-      setUser(updated);
+      const body = { name: trimmedName, email: trimmedEmail };
+      if (emailChanged || wantsPasswordChange) {
+        body.current_password = profile.currentPassword;
+      }
+      if (wantsPasswordChange) {
+        body.new_password = profile.newPassword;
+      }
+      const res = await api("/auth/me", { method: "PUT", body });
+      const nextUser = res?.user || res;
+      const nextToken = res?.token || getToken();
+      setAuth(nextToken, nextUser);
+      setUser(nextUser);
       window.dispatchEvent(new Event("ff-auth-changed"));
-      setProfile({ name: updated.name, email: updated.email, password: "" });
+      setProfile({
+        name: nextUser.name || trimmedName,
+        email: nextUser.email || trimmedEmail,
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
       setProfileMsg("Profile updated cleanly.");
     } catch (err) {
       setProfileErr(err.message);
+    } finally {
+      setProfileSaving(false);
     }
   };
 
@@ -186,7 +236,7 @@ export default function Navbar() {
                 onClick={cycleTheme}
                 aria-label={`Theme: ${activeThemeLabel} (switch)`}
                 title={`Theme: ${activeThemeLabel} — click to switch`}
-                className="sm:hidden min-w-[36px] min-h-[36px] rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--ink)] transition-colors"
+                className="sm:hidden min-w-[40px] min-h-[40px] rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--ink)] transition-colors"
               >
                 <ActiveThemeIcon className="w-4 h-4" />
               </button>
@@ -225,7 +275,7 @@ export default function Navbar() {
                 onClick={openProfile}
                 aria-label="Edit your account profile"
                 title="Edit your account profile"
-                className="md:hidden min-w-[36px] min-h-[36px] sm:min-w-[34px] sm:min-h-[34px] rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--ink)] transition-colors"
+                className="md:hidden min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--ink)] transition-colors"
               >
                 <IconUser className="w-4 h-4" />
               </button>
@@ -280,100 +330,148 @@ export default function Navbar() {
         </div>
       </header>
 
-      {profileOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => e.target === e.currentTarget && setProfileOpen(false)}
-        >
-          <form
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-profile-heading"
-            onSubmit={saveProfile}
-            className="editorial-card w-full max-w-md overflow-hidden animate-reveal shadow-float"
-          >
-            <div className="px-6 py-4 border-b border-[var(--border)] bg-[var(--bg-material-thick)] flex items-center justify-between">
-              <h2 id="edit-profile-heading" className="text-[17px] font-semibold tracking-tight text-[var(--ink)]">
-                Edit Profile
-              </h2>
-              <button
-                type="button"
-                onClick={() => setProfileOpen(false)}
-                aria-label="Close Edit Profile"
-                className="w-8 h-8 rounded-full bg-[var(--bg-soft)] hover:bg-[var(--bg-card-tint)] text-[var(--muted)] hover:text-[var(--ink)] flex items-center justify-center transition-colors"
+      <Modal
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        labelledBy="edit-profile-heading"
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={saveProfile} className="flex flex-col overflow-hidden">
+          <div className="px-6 py-4 border-b border-[var(--border)] bg-[var(--bg-material-thick)] flex items-center justify-between">
+            <h2 id="edit-profile-heading" className="text-[17px] font-semibold tracking-tight text-[var(--ink)]">
+              Edit Profile
+            </h2>
+            <button
+              type="button"
+              onClick={() => setProfileOpen(false)}
+              aria-label="Close Edit Profile"
+              className="w-9 h-9 rounded-full bg-[var(--bg-soft)] hover:bg-[var(--bg-card-tint)] text-[var(--muted)] hover:text-[var(--ink)] flex items-center justify-center transition-colors"
+            >
+              <IconX className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-6 space-y-4 overflow-y-auto">
+            {profileErr && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] text-xs font-medium flex items-center gap-2"
               >
-                <IconX className="w-4 h-4" />
-              </button>
+                <IconAlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{profileErr}</span>
+              </div>
+            )}
+            {profileMsg && (
+              <div
+                role="status"
+                className="p-3 rounded-xl bg-[var(--mint-bg)] text-[var(--mint-ink)] text-xs font-medium flex items-center gap-2"
+              >
+                <IconCheckCircle className="w-4 h-4 shrink-0" />
+                <span>{profileMsg}</span>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="profile-name" className="block text-xs font-semibold text-[var(--ink-body)] mb-1.5">
+                Full Name
+              </label>
+              <input
+                id="profile-name"
+                required
+                value={profile.name}
+                onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                className="field-input"
+              />
             </div>
 
-            <div className="p-6 space-y-4">
-              {profileErr && (
-                <div className="p-3 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] text-xs font-medium flex items-center gap-2">
-                  <IconAlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{profileErr}</span>
-                </div>
-              )}
-              {profileMsg && (
-                <div className="p-3 rounded-xl bg-[var(--mint-bg)] text-[var(--mint-ink)] text-xs font-medium flex items-center gap-2">
-                  <IconCheckCircle className="w-4 h-4 shrink-0" />
-                  <span>{profileMsg}</span>
-                </div>
-              )}
+            <div>
+              <label htmlFor="profile-email" className="block text-xs font-semibold text-[var(--ink-body)] mb-1.5">
+                Email
+              </label>
+              <input
+                id="profile-email"
+                required
+                type="email"
+                value={profile.email}
+                onChange={(e) => setProfile({ ...profile, email: e.target.value })}
+                className="field-input"
+              />
+            </div>
 
+            {(emailChanged || wantsPasswordChange) && (
               <div>
-                <label htmlFor="profile-name" className="block text-xs font-semibold text-[var(--ink-body)] mb-1.5">
-                  Full Name
+                <label htmlFor="profile-current-password" className="block text-xs font-semibold text-[var(--ink-body)] mb-1.5">
+                  Current Password <span className="text-[var(--pink-err-ink)]">*</span>
                 </label>
                 <input
-                  id="profile-name"
+                  id="profile-current-password"
+                  type="password"
                   required
-                  value={profile.name}
-                  onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                  autoComplete="current-password"
+                  value={profile.currentPassword}
+                  onChange={(e) => setProfile({ ...profile, currentPassword: e.target.value })}
+                  placeholder="Required to verify email or password change"
                   className="field-input"
                 />
               </div>
+            )}
 
-              <div>
-                <label htmlFor="profile-email" className="block text-xs font-semibold text-[var(--ink-body)] mb-1.5">
-                  Email
-                </label>
-                <input
-                  id="profile-email"
-                  required
-                  type="email"
-                  value={profile.email}
-                  onChange={(e) => setProfile({ ...profile, email: e.target.value })}
-                  className="field-input"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="profile-password" className="block text-xs font-semibold text-[var(--ink-body)] mb-1.5">
-                  New Password (optional)
-                </label>
+            <div>
+              <label htmlFor="profile-password" className="block text-xs font-semibold text-[var(--ink-body)] mb-1.5">
+                New Password (optional)
+              </label>
+              <div className="relative">
                 <input
                   id="profile-password"
-                  type="password"
-                  minLength={6}
-                  value={profile.password}
-                  onChange={(e) => setProfile({ ...profile, password: e.target.value })}
+                  type={showNewPw ? "text" : "password"}
+                  autoComplete="new-password"
+                  aria-describedby="profile-pw-strength"
+                  value={profile.newPassword}
+                  onChange={(e) => setProfile({ ...profile, newPassword: e.target.value })}
                   placeholder="Leave blank to keep existing password"
+                  className="field-input pr-[72px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPw((v) => !v)}
+                  aria-label={showNewPw ? "Hide new password" : "Show new password"}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 py-1.5 px-2.5 min-h-[32px] rounded-md text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] transition-colors inline-flex items-center justify-center"
+                >
+                  {showNewPw ? "Hide" : "Show"}
+                </button>
+              </div>
+              <PasswordStrength password={profile.newPassword} email={profile.email} id="profile-pw-strength" />
+            </div>
+
+            {wantsPasswordChange && (
+              <div>
+                <label htmlFor="profile-confirm-password" className="block text-xs font-semibold text-[var(--ink-body)] mb-1.5">
+                  Confirm New Password
+                </label>
+                <input
+                  id="profile-confirm-password"
+                  type={showNewPw ? "text" : "password"}
+                  required
+                  autoComplete="new-password"
+                  value={profile.confirmPassword}
+                  onChange={(e) => setProfile({ ...profile, confirmPassword: e.target.value })}
+                  placeholder="Re-enter new password"
                   className="field-input"
                 />
               </div>
+            )}
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setProfileOpen(false)} className="btn-outline">
-                  Close
-                </button>
-                <button type="submit" className="btn-primary">
-                  Save Profile
-                </button>
-              </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setProfileOpen(false)} className="btn-outline">
+                Close
+              </button>
+              <button type="submit" disabled={profileSaving} className="btn-primary">
+                {profileSaving ? "Saving..." : "Save Profile"}
+              </button>
             </div>
-          </form>
-        </div>
-      )}
+          </div>
+        </form>
+      </Modal>
     </>
   );
 }

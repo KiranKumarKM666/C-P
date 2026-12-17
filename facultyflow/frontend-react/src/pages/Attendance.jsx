@@ -450,7 +450,9 @@ export default function Attendance() {
     try {
       const res = await api(`/courses/${selectedCourseId}/students/demo`, { method: "POST" });
       setToast({
-        msg: res.added ? `Added ${res.added} demo students (portal password: student123).` : "Demo students are already enrolled in this course.",
+        msg: res.added
+          ? `Added ${res.added} demo students (temporary portal credentials provisioned).`
+          : "Demo students are already enrolled in this course.",
         type: "success",
       });
       await refreshCourses();
@@ -474,7 +476,10 @@ export default function Attendance() {
         method: "POST",
         body: { usn: newUsn, name: newName, email: newEmail || undefined },
       });
-      setToast({ msg: `Enrolled ${res.usn}. Portal login: ${res.login_email} (pw: student123)`, type: "success" });
+      setToast({
+        msg: `Enrolled ${res.usn}. Portal login: ${res.login_email} (temporary credential provisioned).`,
+        type: "success",
+      });
       setNewUsn("");
       setNewName("");
       setNewEmail("");

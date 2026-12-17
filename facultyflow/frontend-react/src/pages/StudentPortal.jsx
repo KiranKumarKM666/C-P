@@ -2,17 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { BarElement, CategoryScale, Chart as ChartJS, LinearScale, Tooltip } from "chart.js";
 import { Bar } from "react-chartjs-2";
 import { api, downloadBlob } from "../api";
-import {
-  IconAlertTriangle,
-  IconCalendar,
-  IconChartBar,
-  IconCheckCircle,
-  IconChevronRight,
-  IconDownload,
-  IconFileText,
-  IconShield,
-  IconUpload,
-} from "../components/Icons";
+import { IconAlertTriangle, IconChartBar, IconCheckCircle, IconChevronRight, IconDownload, IconFileText, IconShield, IconUpload } from "../components/Icons";
+import { CardSkeleton } from "../components/Skeleton";
+import TimetableView from "../components/TimetableView";
 import { Toast } from "../components/Toast";
 import { useTheme } from "../context/ThemeContext";
 
@@ -53,11 +45,13 @@ export default function StudentPortal() {
   const [cmpEscalate, setCmpEscalate] = useState(false);
   const [cmpDesc, setCmpDesc] = useState("");
   const [cieCourseFilter, setCieCourseFilter] = useState("all");
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [toast, setToast] = useState({ msg: "", type: "success" });
   const expFileInputRef = useRef(null);
 
   const loadAll = async () => {
+    setLoading(true);
     setLoadError("");
     const errors = [];
     const safeFetch = (path, fallback) =>
@@ -79,6 +73,7 @@ export default function StudentPortal() {
     setResources(rs || []);
     setComplaints(cmps || []);
     setLegacyData(leg);
+    setLoading(false);
     if (errors.length > 0) {
       setLoadError(errors[0]);
       setToast({ msg: errors[0], type: "error" });
@@ -154,7 +149,12 @@ export default function StudentPortal() {
       )}
 
       {/* Course Cards First */}
-      {displayCourses.length === 0 ? (
+      {loading && displayCourses.length === 0 ? (
+        <div className="grid md:grid-cols-2 gap-4">
+          <CardSkeleton lines={4} />
+          <CardSkeleton lines={4} />
+        </div>
+      ) : displayCourses.length === 0 ? (
         <div className="editorial-card p-6 text-center space-y-1.5 text-xs">
           <div className="text-sm font-semibold text-[var(--ink)]">No enrolled courses yet</div>
           <p className="text-[var(--muted)]">
@@ -352,6 +352,9 @@ export default function StudentPortal() {
           </div>
         </div>
       )}
+
+      {/* Authoritative Sem III B Timetable */}
+      <TimetableView todayData={today} />
 
       {/* Support & Resource Cards */}
       <div className="grid lg:grid-cols-3 gap-5 text-xs">
@@ -597,20 +600,6 @@ export default function StudentPortal() {
               <div className="text-[var(--muted)] py-3">No course materials posted yet.</div>
             )}
           </div>
-
-          {today.periods?.length > 0 && (
-            <div className="pt-3 border-t border-[var(--border)] space-y-1.5">
-              <div className="flex items-center gap-1.5 font-semibold text-[var(--ink-body)]">
-                <IconCalendar className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>Today&apos;s Classes:</span>
-              </div>
-              {today.periods.map((p) => (
-                <div key={`${p.slot_id}-${p.period}`} className="text-[var(--muted)] font-mono tabular-nums">
-                  P{p.period}: {p.course_code} ({p.room})
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Card 3: Private Grievances */}
