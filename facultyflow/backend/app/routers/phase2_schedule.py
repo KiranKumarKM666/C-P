@@ -98,7 +98,7 @@ def _has_active_delegation(db: Session, user: User, offering_id: int, session_da
 
 
 def _authorize_offering_actor(db: Session, user: User, offering: CourseOffering, target_date: date, session_id: Optional[int] = None):
-    if user.role == "admin":
+    if user.role in ("admin", "hod"):
         return
     if user.role == "faculty":
         if offering.faculty_id == user.user_id:
@@ -188,7 +188,7 @@ def my_today(target_date: Optional[date] = None, db: Session = Depends(get_db), 
         eff_off_id = ov.actual_offering_id if ov else sl.offering_id
         eff_fac_id = ov.actual_faculty_id if ov else sl.default_faculty_id
         eff_period = ov.actual_period if ov else sl.period_start
-        if eff_off_id not in off_ids and sl.offering_id not in off_ids and user.role != "admin":
+        if eff_off_id not in off_ids and sl.offering_id not in off_ids and user.role not in ("admin", "hod"):
             continue
         off = db.get(CourseOffering, eff_off_id)
         course = db.get(Course, off.course_id) if off else None

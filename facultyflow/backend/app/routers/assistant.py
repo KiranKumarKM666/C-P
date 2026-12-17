@@ -72,7 +72,7 @@ def tool_get_my_complaints(db: Session, user: User) -> dict:
 
 
 def tool_get_course_roster(db: Session, user: User, course_id: int) -> dict:
-    if user.role not in ("faculty", "admin"):
+    if user.role not in ("faculty", "admin", "hod"):
         raise HTTPException(403, "Roster lookup requires faculty or HOD role")
     c = get_course_for_user(db, user, course_id)
     roster = db.query(Student).filter(Student.course_id == c.course_id).order_by(Student.usn).all()
@@ -86,7 +86,7 @@ def tool_get_course_roster(db: Session, user: User, course_id: int) -> dict:
 
 
 def tool_draft_message(user: User, q: str, matched_rows: list, voice_initiated: bool) -> dict:
-    if user.role not in ("faculty", "admin"):
+    if user.role not in ("faculty", "admin", "hod"):
         raise HTTPException(403, "Only faculty or HOD may draft outbound messages")
     target = matched_rows[0] if matched_rows else {"name": "Selected Student", "usn": "N/A", "attendance_pct": "N/A"}
     draft_text = (
@@ -142,7 +142,7 @@ def query_assistant(body: AssistantQueryIn, db: Session = Depends(get_db), user:
     courses = (
         [get_course_for_user(db, user, body.course_id)]
         if body.course_id
-        else (db.query(Course).all() if user.role == "admin" else db.query(Course).filter(Course.faculty_id == user.user_id).all())
+        else (db.query(Course).all() if user.role in ("admin", "hod") else db.query(Course).filter(Course.faculty_id == user.user_id).all())
     )
     if "roster" in q and body.course_id:
         return tool_get_course_roster(db, user, body.course_id)

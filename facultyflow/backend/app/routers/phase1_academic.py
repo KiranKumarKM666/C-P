@@ -68,6 +68,25 @@ class PolicyIn(BaseModel):
 
 @router.get("/course-offerings")
 def list_offerings(db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+    cq = db.query(Course)
+    if user.role == "faculty":
+        cq = cq.filter(Course.faculty_id == user.user_id)
+    created_any = False
+    for c in cq.all():
+        if not db.query(CourseOffering).filter(CourseOffering.course_id == c.course_id).first():
+            db.add(CourseOffering(
+                course_id=c.course_id,
+                department="CSE",
+                term="2026-Odd",
+                section="A",
+                faculty_id=c.faculty_id,
+                policy_version="v1.0",
+                lab_attendance_rule="single_session",
+            ))
+            created_any = True
+    if created_any:
+        db.commit()
+
     q = db.query(CourseOffering, Course).join(Course, Course.course_id == CourseOffering.course_id)
     if user.role == "faculty":
         q = q.filter(CourseOffering.faculty_id == user.user_id)

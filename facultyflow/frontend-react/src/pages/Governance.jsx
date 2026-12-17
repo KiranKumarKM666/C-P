@@ -37,9 +37,12 @@ const QUEUES = [
 export default function Governance({ defaultTab = "roster" }) {
   const location = useLocation();
   const user = getUser();
-  const isHod = user?.role === "admin";
+  const role = (user?.role || "").trim().toLowerCase();
+  const isHod = role === "admin" || role === "hod";
+  const isPrincipal = role === "principal";
+  const canViewComplaints = isHod || isPrincipal;
   const { selectedCourseId, selectedCourse, offerings, courses, selectCourse, refreshCourses } = useCourse();
-  const [tab, setTab] = useState(defaultTab);
+  const [tab, setTab] = useState(isPrincipal ? "inbox" : defaultTab);
   const [toast, setToast] = useState({ msg: "", type: "success" });
 
   // Roster & Guardians
@@ -68,7 +71,7 @@ export default function Governance({ defaultTab = "roster" }) {
 
   // HOD Inbox & Settings
   const [inbox, setInbox] = useState(null);
-  const [activeQueue, setActiveQueue] = useState("enrollment_and_account");
+  const [activeQueue, setActiveQueue] = useState(isPrincipal ? "complaints" : "enrollment_and_account");
   const [complaints, setComplaints] = useState([]);
   const [replyText, setReplyText] = useState({});
   const [users, setUsers] = useState([]);
@@ -97,9 +100,15 @@ export default function Governance({ defaultTab = "roster" }) {
   const rosterFileInputRef = useRef(null);
 
   useEffect(() => {
-    if (!isHod && (defaultTab === "inbox" || defaultTab === "settings")) setTab("roster");
-    else setTab(defaultTab);
-  }, [defaultTab, isHod, location.pathname, location.key]);
+    if (isPrincipal) {
+      setTab("inbox");
+      setActiveQueue("complaints");
+    } else if (!isHod && (defaultTab === "inbox" || defaultTab === "settings")) {
+      setTab("roster");
+    } else {
+      setTab(defaultTab);
+    }
+  }, [defaultTab, isHod, isPrincipal, location.pathname, location.key]);
 
   useEffect(() => {
     setGuardianStudentId("");
@@ -127,6 +136,12 @@ export default function Governance({ defaultTab = "roster" }) {
       setStudents([]);
       setGuardianStudentId("");
     }
+    if (isPrincipal) {
+      const cmps = await api("/complaints").catch(() => []);
+      if (seq !== loadSeqRef.current) return;
+      setComplaints(cmps || []);
+      return;
+    }
     if (isHod) {
       const [ib, cmps, pols, us, pwr, st] = await Promise.all([
         api("/hod/inbox").catch(() => null),
@@ -145,7 +160,7 @@ export default function Governance({ defaultTab = "roster" }) {
       setResetRequests(pwr || []);
       if (st) setSettings(st);
       const facs = allUsers.filter((u) => u.role === "faculty");
-      const nonStudents = allUsers.filter((u) => u.role !== "student");
+      const nonStudents = allUsers.filter((u) => u.role !== "student" && u.role !== "principal");
       if (facs.length) {
         setDelFacultyId((prev) =>
           prev && facs.some((f) => String(f.user_id) === prev) ? prev : String(facs[0].user_id)
@@ -171,7 +186,7 @@ export default function Governance({ defaultTab = "roster" }) {
 
   useEffect(() => {
     loadAll();
-  }, [selectedCourseId, offerings.length, isHod]);
+  }, [selectedCourseId, offerings.length, isHod, isPrincipal]);
 
   const filtered = students
     .filter((s) => `${s.usn} ${s.name} ${s.email || ""}`.toLowerCase().includes(search.toLowerCase()))
@@ -211,17 +226,19 @@ export default function Governance({ defaultTab = "roster" }) {
   };
   const currentItems = inbox?.[activeQueue]?.items || [];
 
-  const tabs = [
-    { id: "roster", label: "Roster & Guardians" },
-    { id: "reports", label: "Reports (PDF / XLSX)" },
-    { id: "parent", label: "Parent WhatsApp" },
-    ...(isHod
-      ? [
-          { id: "inbox", label: "HOD Inbox (5 Queues)" },
-          { id: "settings", label: "Courses, Users & Policy" },
-        ]
-      : []),
-  ];
+  const tabs = isPrincipal
+    ? [{ id: "inbox", label: "Complaints Grievance Desk" }]
+    : [
+        { id: "roster", label: "Roster & Guardians" },
+        { id: "reports", label: "Reports (PDF / XLSX)" },
+        { id: "parent", label: "Parent WhatsApp" },
+        ...(isHod
+          ? [
+              { id: "inbox", label: "HOD Inbox (5 Queues)" },
+              { id: "settings", label: "Courses, Users & Policy" },
+            ]
+          : []),
+      ];
 
   return (
     <div className="space-y-6 animate-reveal min-w-0">
@@ -230,10 +247,16 @@ export default function Governance({ defaultTab = "roster" }) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.025em] leading-[1.15] text-[var(--ink)]">
-            {isHod ? "Department Governance & Reports" : "Roster, Guardians & Reports"}
+            {isPrincipal
+              ? "Principal Grievance Desk"
+              : isHod
+              ? "Department Governance & Reports"
+              : "Roster, Guardians & Reports"}
           </h1>
           <p className="text-xs text-[var(--muted)] mt-1 text-pretty">
-            Manage enrolled students, consent links, audit reports{isHod ? ", and separated HOD queues" : ""}.
+            {isPrincipal
+              ? "Review escalated student grievances privately and update resolution status."
+              : `Manage enrolled students, consent links, audit reports${isHod ? ", and separated HOD queues" : ""}.`}
           </p>
         </div>
 
@@ -841,46 +864,86 @@ export default function Governance({ defaultTab = "roster" }) {
         </div>
       )}
 
-      {/* TAB 4: HOD 5-Queue Inbox */}
-      {tab === "inbox" && isHod && (
+      {/* TAB 4: HOD 5-Queue Inbox & Principal Grievance Desk */}
+      {tab === "inbox" && canViewComplaints && (
         <div className="space-y-4 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-            {QUEUES.map((q) => {
-              const info = inbox?.[q.id] || { count: 0, oldest_waiting_at: null };
-              const isSelected = activeQueue === q.id;
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  onClick={() => setActiveQueue(q.id)}
-                  className={`editorial-card p-3.5 text-left transition-all ${
-                    isSelected ? "!border-[var(--accent)] bg-[var(--accent-soft)]" : "hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  <div className="flex justify-between items-center gap-2 font-semibold text-[var(--ink)]">
-                    <span className="truncate">{q.label}</span>
-                    <span className={`pill tabular-nums shrink-0 ${info.count ? "pill-amber" : "pill-neutral"}`}>
-                      {info.count}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[var(--muted)] mt-1 tabular-nums">
-                    {info.oldest_waiting_at ? `Oldest: ${info.oldest_waiting_at.slice(0, 10)}` : "Clear"}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          {isHod && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {QUEUES.map((q) => {
+                const info = inbox?.[q.id] || { count: 0, oldest_waiting_at: null };
+                const badgeCount = q.id === "complaints" ? Math.max(info.count || 0, complaints.filter((c) => ["Open", "In Review"].includes(c.status)).length) : info.count;
+                const isSelected = activeQueue === q.id;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => setActiveQueue(q.id)}
+                    className={`editorial-card p-3.5 text-left transition-all ${
+                      isSelected ? "!border-[var(--accent)] bg-[var(--accent-soft)]" : "hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <div className="flex justify-between items-center gap-2 font-semibold text-[var(--ink)]">
+                      <span className="truncate">{q.label}</span>
+                      <span className={`pill tabular-nums shrink-0 ${badgeCount ? "pill-amber" : "pill-neutral"}`}>
+                        {badgeCount}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--muted)] mt-1 tabular-nums">
+                      {info.oldest_waiting_at ? `Oldest: ${info.oldest_waiting_at.slice(0, 10)}` : "Clear"}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="editorial-card p-5 space-y-3">
-            {activeQueue === "complaints" ? (
+            {activeQueue === "complaints" || isPrincipal ? (
               complaints.length > 0 ? (
                 complaints.map((c) => (
                   <div key={c.complaint_id} className="editorial-soft p-3.5 space-y-2.5">
                     <div className="flex flex-wrap justify-between items-center gap-2">
-                      <strong className="font-mono tabular-nums text-[var(--ink)]">
-                        {c.reference_code} • {c.category}
-                      </strong>
-                      <span className="pill pill-lilac">{c.status}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="font-mono tabular-nums text-[var(--ink)]">
+                          {c.reference_code} • {c.category}
+                        </strong>
+                        {(c.student_name || c.student_usn) && (
+                          <span className="pill pill-neutral font-mono">
+                            {c.student_usn ? `${c.student_usn} — ` : ""}
+                            {c.student_name || "Student"}
+                          </span>
+                        )}
+                        <span className={`pill ${c.escalated_to === "Principal" ? "pill-amber" : "pill-neutral"}`}>
+                          {c.routed_via_fallback ? "Principal (HOD Fallback)" : c.escalated_to}
+                        </span>
+                        {c.against_faculty_name && (
+                          <span className="pill pill-red">Against: {c.against_faculty_name}</span>
+                        )}
+                      </div>
+                      <select
+                        aria-label={`Status for ${c.reference_code}`}
+                        value={c.status}
+                        onChange={async (e) => {
+                          const nextStatus = e.target.value;
+                          try {
+                            await api(`/complaints/${c.complaint_id}/status`, {
+                              method: "PATCH",
+                              body: { status: nextStatus },
+                            });
+                            setToast({ msg: `Updated ${c.reference_code} to ${nextStatus}.`, type: "success" });
+                            loadAll();
+                          } catch (err) {
+                            setToast({ msg: err.message || "Failed to update complaint status.", type: "error" });
+                          }
+                        }}
+                        className="field-select !w-auto !min-h-[30px] !py-0.5 !text-[11px] font-medium"
+                      >
+                        {["Open", "In Review", "Resolved", "Closed"].map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                     <p className="text-[var(--ink-body)] leading-relaxed">{c.description}</p>
                     {c.replies?.map((r) => (
@@ -1339,7 +1402,7 @@ export default function Governance({ defaultTab = "roster" }) {
               />
               <select aria-label="Course faculty" value={cFac} onChange={(e) => setCFac(e.target.value)} className="field-select">
                 {users
-                  .filter((u) => u.role !== "student")
+                  .filter((u) => u.role !== "student" && u.role !== "principal")
                   .map((f) => (
                     <option key={f.user_id} value={f.user_id}>
                       {f.name}
@@ -1397,7 +1460,9 @@ export default function Governance({ defaultTab = "roster" }) {
             <div className="grid grid-cols-2 gap-2.5">
               <select aria-label="User role" value={uRole} onChange={(e) => setURole(e.target.value)} className="field-select">
                 <option value="faculty">faculty</option>
+                <option value="hod">hod</option>
                 <option value="admin">admin</option>
+                <option value="principal">principal</option>
                 <option value="student">student</option>
               </select>
               <input

@@ -3,7 +3,12 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_course_for_user, hash_password, require_role
 from ..database import get_db
-from ..models import Advisory, Attendance, Course, CourseOffering, Mark, Student, User
+from ..models import (
+    AbsenceExplanation, Advisory, Attendance, AttendanceAuditLog,
+    AttendanceCorrectionRequest, CorrectionRequest, Course, CourseOffering,
+    GuardianLink, Intervention, Mark, MarkRecord, MarksAuditLog, Student,
+    StudentCredential, StudentCredentialFolder, User, WhatsAppMessage,
+)
 from ..schemas import CourseCreate, StudentCreate
 from ..services import uploads
 from ..services.analytics import course_summary, detect_deficits, strip_internal
@@ -130,7 +135,13 @@ def delete_student(course_id: int, student_id: int, db: Session = Depends(get_db
     s = db.get(Student, student_id)
     if not s or s.course_id != course_id:
         raise HTTPException(404, "Student not found in this course")
-    for model in (Attendance, Mark, Advisory):
+    db.query(StudentCredentialFolder).filter(StudentCredentialFolder.student_id == student_id).update({"student_id": None})
+    db.query(StudentCredential).filter(StudentCredential.student_id == student_id).update({"student_id": None})
+    for model in (
+        AttendanceCorrectionRequest, AttendanceAuditLog, AbsenceExplanation,
+        CorrectionRequest, MarksAuditLog, Intervention, WhatsAppMessage,
+        GuardianLink, MarkRecord, Attendance, Mark, Advisory,
+    ):
         db.query(model).filter(model.student_id == student_id).delete()
     db.delete(s)
     db.commit()

@@ -177,7 +177,8 @@ export default function App() {
             <Route path="/deficits" element={<ProtectedLayout staffOnly><AcademicsCare defaultTab="advisories" /></ProtectedLayout>} />
             <Route path="/students" element={<ProtectedLayout staffOnly><Governance defaultTab="roster" /></ProtectedLayout>} />
             <Route path="/reports" element={<ProtectedLayout staffOnly><Governance defaultTab="reports" /></ProtectedLayout>} />
-            <Route path="/admin" element={<ProtectedLayout allowedRoles={["admin"]}><Governance defaultTab="inbox" /></ProtectedLayout>} />
+            <Route path="/admin" element={<ProtectedLayout allowedRoles={["admin", "hod", "principal"]}><Governance defaultTab="inbox" /></ProtectedLayout>} />
+          <Route path="/complaints" element={<ProtectedLayout allowedRoles={["admin", "hod", "principal"]}><Governance defaultTab="inbox" /></ProtectedLayout>} />
             <Route
               path="/credentials"
               element={

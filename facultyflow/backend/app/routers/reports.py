@@ -133,7 +133,7 @@ def report(kind: Literal["attendance", "cie", "deficit", "flagged", "subject_per
 
 @router.get("/hod/dashboard")
 def hod_dashboard(db: Session = Depends(get_db), user: User = Depends(require_role("admin", "faculty"))):
-    courses = db.query(Course).all() if user.role == "admin" else db.query(Course).filter(Course.faculty_id == user.user_id).all()
+    courses = db.query(Course).all() if user.role in ("admin", "hod") else db.query(Course).filter(Course.faculty_id == user.user_id).all()
     total_students = 0
     att_pcts = []
     red_count = 0

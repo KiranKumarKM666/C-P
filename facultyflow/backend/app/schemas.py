@@ -1,7 +1,19 @@
 import datetime as dt
+import os
 from typing import List, Literal, Optional
+from zoneinfo import ZoneInfo
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+
+
+def campus_today() -> dt.date:
+    """Return the current date permitting local campus timezone (default IST) ahead of UTC."""
+    tz_name = os.getenv("APP_TIMEZONE", "Asia/Kolkata")
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    return max(dt.date.today(), dt.datetime.now(tz).date())
 
 
 class LoginIn(BaseModel):
@@ -13,7 +25,7 @@ class UserCreate(BaseModel):
     name: str = Field(min_length=1)
     email: str
     password: str = Field(min_length=6)
-    role: Literal["faculty", "admin", "student"]
+    role: Literal["faculty", "admin", "hod", "principal", "student"]
 
     @field_validator("email")
     @classmethod
@@ -52,7 +64,7 @@ class AttendanceIn(BaseModel):
     @field_validator("date")
     @classmethod
     def not_future(cls, v):
-        if v > dt.date.today():
+        if v > campus_today():
             raise ValueError("Date cannot be in the future")
         return v
 
@@ -145,7 +157,7 @@ class UserUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1)
     email: Optional[str] = None
     password: Optional[str] = Field(default=None, min_length=6)
-    role: Optional[Literal["faculty", "admin", "student"]] = None
+    role: Optional[Literal["faculty", "admin", "hod", "principal", "student"]] = None
 
 
 class PasswordResetRequestIn(BaseModel):
@@ -417,6 +429,7 @@ class AttendanceSyncIn(BaseModel):
     period: int = Field(default=1, ge=1, le=10)
     present_usns: list[str] = Field(default_factory=list)
     absent_usns: list[str] = Field(default_factory=list)
+    mark_remaining_present: bool = False
     resolutions: dict[str, int] = Field(default_factory=dict)
     status_overrides: dict[str, Literal["Present", "Late", "On Duty", "Excused"]] = Field(default_factory=dict)
     reason_by_usn: dict[str, str] = Field(default_factory=dict)
@@ -425,7 +438,7 @@ class AttendanceSyncIn(BaseModel):
     @field_validator("date")
     @classmethod
     def not_future(cls, v: dt.date) -> dt.date:
-        if v > dt.date.today():
+        if v > campus_today():
             raise ValueError("Date cannot be in the future")
         return v
 

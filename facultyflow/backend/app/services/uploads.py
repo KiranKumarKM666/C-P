@@ -7,7 +7,22 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from ..auth import hash_password
-from ..models import Attendance, Course, Mark, Student, User
+from ..models import Attendance, AttendanceAuditLog, Course, Mark, Student, User
+from ..schemas import campus_today
+
+
+def _parse_attendance_date(raw_val: str) -> dt.date | None:
+    """Parse ISO YYYY-MM-DD unambiguously first; otherwise parse DMY spreadsheets safely."""
+    txt = (raw_val or "").strip()
+    if not txt:
+        return None
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y", "%d/%m/%Y", "%d-%b-%Y", "%d %b %Y"):
+        try:
+            return dt.datetime.strptime(txt, fmt).date()
+        except ValueError:
+            continue
+    d = pd.to_datetime(txt, dayfirst=True, errors="coerce")
+    return None if pd.isna(d) else d.date()
 
 STATUS_MAP = {
     "present": "Present", "p": "Present",
@@ -80,62 +95,90 @@ def import_students(db: Session, course: Course, df: pd.DataFrame):
     return {"imported": created, "updated": 0, "errors": errors}
 
 
-def import_attendance(db: Session, course: Course, df: pd.DataFrame):
+def import_attendance(db: Session, course: Course, df: pd.DataFrame, default_period: int = 1, editor: User | None = None):
+    if "roll_no" in df.columns and "usn" not in df.columns:
+        df = df.rename(columns={"roll_no": "usn"})
     require_columns(df, ["usn", "date", "status"])
     by_usn = {s.usn.upper(): s for s in course.students}
-    existing = {(a.student_id, a.date): a for a in
+    existing = {(a.student_id, a.date, a.period): a for a in
                 db.query(Attendance).filter(Attendance.course_id == course.course_id)}
     seen, errors, inserted, updated = set(), [], 0, 0
     dates_seen = set()
-    today = dt.date.today()
+    today = campus_today()
     for idx, row in df.iterrows():
         n = idx + 2
         usn = clean(row.get("usn")).upper()
         status = STATUS_MAP.get(clean(row.get("status")).lower())
         reason = clean(row.get("reason")) or None
-        d = pd.to_datetime(clean(row.get("date")), dayfirst=True, errors="coerce")
+        raw_period = clean(row.get("period")) or str(default_period)
+        try:
+            period = int(raw_period)
+            if period < 1 or period > 10:
+                raise ValueError
+        except ValueError:
+            errors.append({"row": n, "error": f"Invalid period '{raw_period}' (1-10)"})
+            continue
+        parsed_date = _parse_attendance_date(clean(row.get("date")))
         if usn not in by_usn:
             errors.append({"row": n, "error": f"USN '{usn}' is not in this course"})
-        elif pd.isna(d):
+        elif parsed_date is None:
             errors.append({"row": n, "error": "Invalid date"})
-        elif d.date() > today:
+        elif parsed_date > today:
             errors.append({"row": n, "error": "Date cannot be in the future"})
         elif status is None:
-            errors.append({"row": n, "error": "Status must be Present or Absent"})
-        elif (usn, d.date()) in seen:
-            errors.append({"row": n, "error": f"Duplicate entry for {usn} on {d.date()}"})
+            errors.append({"row": n, "error": "Status must be Present, Absent, Late, On Duty, or Excused"})
+        elif (usn, parsed_date, period) in seen:
+            errors.append({"row": n, "error": f"Duplicate entry for {usn} on {parsed_date} period {period}"})
         else:
-            seen.add((usn, d.date()))
-            dates_seen.add(d.date().isoformat())
+            seen.add((usn, parsed_date, period))
+            dates_seen.add(parsed_date.isoformat())
             sid = by_usn[usn].student_id
-            rec = existing.get((sid, d.date()))
+            rec = existing.get((sid, parsed_date, period))
             if rec:
+                if rec.is_locked:
+                    errors.append({"row": n, "error": f"{usn} on {parsed_date} P{period} is locked"})
+                    continue
+                old_status = rec.status
                 rec.status = status
-                rec.reason = reason if status == "Absent" else None
+                rec.reason = reason
+                if editor and old_status != status:
+                    db.add(AttendanceAuditLog(
+                        attendance_id=rec.attendance_id,
+                        student_id=sid,
+                        course_id=course.course_id,
+                        old_status=old_status,
+                        new_status=status,
+                        reason=reason or "CSV/XLSX attendance upload",
+                        editor_id=editor.user_id,
+                        editor_name=editor.name,
+                    ))
                 updated += 1
             else:
-                db.add(Attendance(student_id=sid, course_id=course.course_id,
-                                  date=d.date(), status=status,
-                                  reason=reason if status == "Absent" else None))
+                rec = Attendance(
+                    student_id=sid, course_id=course.course_id,
+                    date=parsed_date, period=period, status=status, reason=reason,
+                )
+                db.add(rec)
+                existing[(sid, parsed_date, period)] = rec
                 inserted += 1
     db.commit()
     return {"imported": inserted, "updated": updated, "errors": errors, "dates": sorted(dates_seen)}
 
 
-def preview_attendance(db: Session, course: Course, df: pd.DataFrame):
+def preview_attendance(db: Session, course: Course, df: pd.DataFrame, default_period: int = 1):
     if "roll_no" in df.columns and "usn" not in df.columns:
         df = df.rename(columns={"roll_no": "usn"})
     require_columns(df, ["usn", "date", "status"])
     by_usn = {s.usn.upper(): s for s in course.students}
     seen, errors, valid_records = set(), [], []
     duplicate_count = 0
-    today = dt.date.today()
+    today = campus_today()
     for idx, row in df.iterrows():
         n = idx + 2
         usn = clean(row.get("usn")).upper()
         status = STATUS_MAP.get(clean(row.get("status")).lower())
         reason = clean(row.get("reason")) or None
-        raw_period = clean(row.get("period")) or "1"
+        raw_period = clean(row.get("period")) or str(default_period)
         try:
             period = int(raw_period)
             if period < 1 or period > 10:
@@ -143,25 +186,25 @@ def preview_attendance(db: Session, course: Course, df: pd.DataFrame):
         except ValueError:
             errors.append({"row": n, "usn": usn, "error": f"Invalid period '{raw_period}' (1-10)"})
             continue
-        d = pd.to_datetime(clean(row.get("date")), dayfirst=True, errors="coerce")
+        parsed_date = _parse_attendance_date(clean(row.get("date")))
         if usn not in by_usn:
             errors.append({"row": n, "usn": usn, "error": f"Roll/USN '{usn}' is not in this course"})
-        elif pd.isna(d):
+        elif parsed_date is None:
             errors.append({"row": n, "usn": usn, "error": "Invalid date"})
-        elif d.date() > today:
+        elif parsed_date > today:
             errors.append({"row": n, "usn": usn, "error": "Date cannot be in the future"})
         elif status is None:
             errors.append({"row": n, "usn": usn, "error": "Status must be Present, Absent, Late, On Duty, or Excused"})
-        elif (usn, d.date(), period) in seen:
+        elif (usn, parsed_date, period) in seen:
             duplicate_count += 1
-            errors.append({"row": n, "usn": usn, "error": f"Duplicate entry for {usn} on {d.date()} period {period}"})
+            errors.append({"row": n, "usn": usn, "error": f"Duplicate entry for {usn} on {parsed_date} period {period}"})
         else:
-            seen.add((usn, d.date(), period))
+            seen.add((usn, parsed_date, period))
             valid_records.append({
                 "student_id": by_usn[usn].student_id,
                 "usn": usn,
                 "name": by_usn[usn].name,
-                "date": d.date().isoformat(),
+                "date": parsed_date.isoformat(),
                 "period": period,
                 "status": status,
                 "reason": reason,

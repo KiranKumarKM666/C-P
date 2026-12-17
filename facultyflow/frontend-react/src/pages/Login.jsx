@@ -57,8 +57,14 @@ export default function Login() {
     try {
       const res = await api("/auth/login", { method: "POST", body: { email, password } });
       setAuth(res.token, res.user);
-      if (res.user.role !== "student") await refreshCourses();
-      navigate(res.user.role === "student" ? "/student" : "/dashboard");
+      if (res.user.role !== "student" && res.user.role !== "principal") await refreshCourses();
+      navigate(
+        res.user.role === "student"
+          ? "/student"
+          : res.user.role === "principal"
+          ? "/admin"
+          : "/dashboard"
+      );
     } catch (err) {
       setError(err.message);
     } finally {

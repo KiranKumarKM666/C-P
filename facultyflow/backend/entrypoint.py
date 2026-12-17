@@ -65,7 +65,7 @@ def init_db():
                 print("[DEPLOY] Demo account passwords synchronized explicitly.")
 
             if os.getenv("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes"):
-                from app.models import Course
+                from app.models import Course, CourseOffering
 
                 faculty = db.query(User).filter(User.email == "meera@college.edu").first()
                 faculty2 = db.query(User).filter(User.email == "ravi@college.edu").first()
@@ -75,14 +75,40 @@ def init_db():
                 ]
                 for name, code, semester, owner in demo_courses:
                     if owner and not db.query(Course).filter(Course.course_code == code).first():
-                        db.add(Course(
+                        c = Course(
                             course_name=name,
                             course_code=code,
                             semester=semester,
                             faculty_id=owner.user_id,
+                        )
+                        db.add(c)
+                        db.flush()
+                        db.add(CourseOffering(
+                            course_id=c.course_id,
+                            department="CSE",
+                            term="2026-Odd",
+                            section="A",
+                            faculty_id=owner.user_id,
+                            policy_version="v1.0",
+                            lab_attendance_rule="single_session",
                         ))
                 db.commit()
                 print("[DEPLOY] Demo courses synchronized explicitly.")
+
+            # Auto-provision a default CourseOffering for any Course missing one so resources/sessions never fail
+            from app.models import Course, CourseOffering
+            for c in db.query(Course).all():
+                if not db.query(CourseOffering).filter(CourseOffering.course_id == c.course_id).first():
+                    db.add(CourseOffering(
+                        course_id=c.course_id,
+                        department="CSE",
+                        term="2026-Odd",
+                        section="A",
+                        faculty_id=c.faculty_id,
+                        policy_version="v1.0",
+                        lab_attendance_rule="single_session",
+                    ))
+            db.commit()
         finally:
             db.close()
         print(f"[DEPLOY] Database initialized ({user_count} users present).")

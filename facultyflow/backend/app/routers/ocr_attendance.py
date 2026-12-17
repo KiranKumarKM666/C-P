@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from ..auth import get_course_for_user, require_role
 from ..database import get_db
 from ..models import Attendance, AttendanceAuditLog, Student, User
+from ..schemas import campus_today
 from ..services import ocr_parser
 
 router = APIRouter(tags=["ocr-attendance"])
@@ -65,7 +66,7 @@ def confirm_ocr_attendance(
     db: Session = Depends(get_db),
     user: User = Depends(require_role(*STAFF)),
 ):
-    if body.date > dt.date.today():
+    if body.date > campus_today():
         raise HTTPException(400, "Date cannot be in the future")
     course = get_course_for_user(db, user, body.course_id)
     roster_ids = {s.student_id for s in course.students}

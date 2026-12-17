@@ -15,6 +15,7 @@ from ..schemas import (
     AttendanceSyncOut,
     AttendanceVerifyIn,
     AttendanceVerifyOut,
+    campus_today,
 )
 from ..services import attendance_scan, uploads
 
@@ -38,7 +39,8 @@ def save_attendance(body: AttendanceIn, db: Session = Depends(get_db),
     for r in body.records:
         if r.student_id in existing:
             rec = existing[r.student_id]
-            if rec.is_locked and rec.status != r.status:
+            clean_reason = r.reason.strip() if r.reason and r.reason.strip() else None
+            if rec.is_locked and (rec.status != r.status or (rec.reason or None) != clean_reason):
                 raise HTTPException(400, f"Attendance record for student {r.student_id} is locked")
     for r in body.records:
         clean_reason = r.reason.strip() if r.reason and r.reason.strip() else None
@@ -165,11 +167,12 @@ def attendance_trend(course_id: int, db: Session = Depends(get_db),
 
 
 @router.post("/attendance/upload")
-def upload_attendance(course_id: int, file: UploadFile = File(...), db: Session = Depends(get_db),
+def upload_attendance(course_id: int, default_period: int = Query(default=1, ge=1, le=10),
+                      file: UploadFile = File(...), db: Session = Depends(get_db),
                       user: User = Depends(require_role(*STAFF))):
     course = get_course_for_user(db, user, course_id)
     df = uploads.read_table(file.file.read(), file.filename)
-    return uploads.import_attendance(db, course, df)
+    return uploads.import_attendance(db, course, df, default_period=default_period, editor=user)
 
 
 @router.get("/attendance/template")
@@ -180,21 +183,41 @@ def attendance_template():
 
 
 @router.post("/attendance/preview")
-def preview_attendance_upload(course_id: int, file: UploadFile = File(...), db: Session = Depends(get_db),
+def preview_attendance_upload(course_id: int, default_period: int = Query(default=1, ge=1, le=10),
+                              file: UploadFile = File(...), db: Session = Depends(get_db),
                               user: User = Depends(require_role(*STAFF))):
     course = get_course_for_user(db, user, course_id)
     df = uploads.read_table(file.file.read(), file.filename)
-    return uploads.preview_attendance(db, course, df)
+    return uploads.preview_attendance(db, course, df, default_period=default_period)
 
 
 @router.post("/attendance/commit")
 def commit_attendance_upload(course_id: int, records: list[dict] = Body(...), db: Session = Depends(get_db),
                              user: User = Depends(require_role(*STAFF))):
     get_course_for_user(db, user, course_id)
-    inserted, updated = 0, 0
-    for r in records:
-        d = dt.date.fromisoformat(r["date"])
+    if not records:
+        raise HTTPException(400, "No attendance rows to commit")
+    valid_sids = {s for (s,) in db.query(Student.student_id).filter(Student.course_id == course_id)}
+    allowed_statuses = {"Present", "Absent", "Late", "On Duty", "Excused"}
+    today = campus_today()
+    for idx, r in enumerate(records, 1):
+        sid = r.get("student_id")
+        if sid not in valid_sids:
+            raise HTTPException(400, f"Row {idx}: student {sid} is not enrolled in this course")
+        if r.get("status") not in allowed_statuses:
+            raise HTTPException(400, f"Row {idx}: invalid attendance status '{r.get('status')}'")
+        d = dt.date.fromisoformat(str(r["date"]))
+        if d > today:
+            raise HTTPException(400, f"Row {idx}: date cannot be in the future")
         period = int(r.get("period", 1))
+        if period < 1 or period > 10:
+            raise HTTPException(400, f"Row {idx}: period must be between 1 and 10")
+
+    inserted, updated, skipped_locked = 0, 0, 0
+    for r in records:
+        d = dt.date.fromisoformat(str(r["date"]))
+        period = int(r.get("period", 1))
+        clean_reason = str(r.get("reason") or "").strip() or None
         rec = db.query(Attendance).filter(
             Attendance.course_id == course_id,
             Attendance.student_id == r["student_id"],
@@ -202,18 +225,32 @@ def commit_attendance_upload(course_id: int, records: list[dict] = Body(...), db
             Attendance.period == period,
         ).first()
         if rec:
-            if not rec.is_locked:
-                rec.status = r["status"]
-                rec.reason = r.get("reason")
-                updated += 1
+            if rec.is_locked:
+                skipped_locked += 1
+                continue
+            old_status = rec.status
+            rec.status = r["status"]
+            rec.reason = clean_reason
+            if old_status != r["status"]:
+                db.add(AttendanceAuditLog(
+                    attendance_id=rec.attendance_id,
+                    student_id=rec.student_id,
+                    course_id=course_id,
+                    old_status=old_status,
+                    new_status=r["status"],
+                    reason=clean_reason or "CSV/XLSX sheet commit",
+                    editor_id=user.user_id,
+                    editor_name=user.name,
+                ))
+            updated += 1
         else:
             db.add(Attendance(
                 student_id=r["student_id"], course_id=course_id,
-                date=d, period=period, status=r["status"], reason=r.get("reason"),
+                date=d, period=period, status=r["status"], reason=clean_reason,
             ))
             inserted += 1
     db.commit()
-    return {"imported": inserted, "updated": updated}
+    return {"imported": inserted, "updated": updated, "skipped_locked": skipped_locked}
 
 
 @router.put("/attendance/{attendance_id}")

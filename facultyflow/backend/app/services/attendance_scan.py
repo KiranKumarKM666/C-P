@@ -666,7 +666,24 @@ def sync_attendance_records(
     }
     audit_reason = ((body.source_note or "Attendance scan/quick sync").strip() or "Attendance scan/quick sync")[:240]
 
-    target_items = verified.present_list + verified.absent_list
+    target_items = list(verified.present_list + verified.absent_list)
+    listed_sids = {item.student_id for item in target_items}
+    if body.mark_remaining_present:
+        for stu in sorted(roster, key=lambda x: x.usn):
+            if stu.student_id not in listed_sids:
+                canon_usn = stu.usn.strip().upper()
+                eff_st = body.status_overrides.get(canon_usn, "Present")
+                target_items.append(
+                    AttendanceScanMatchedItem(
+                        student_id=stu.student_id,
+                        usn=canon_usn,
+                        name=stu.name,
+                        token=canon_usn,
+                        status=eff_st,
+                        source_location="Remaining marked Present",
+                        reason=None,
+                    )
+                )
     target_sids = [item.student_id for item in target_items]
 
     existing_by_sid = {

@@ -50,6 +50,7 @@ export default function StudentPortal() {
   const [expReason, setExpReason] = useState("");
   const [expFile, setExpFile] = useState(null);
   const [cmpCategory, setCmpCategory] = useState("studies");
+  const [cmpAgainstFacId, setCmpAgainstFacId] = useState("");
   const [cmpEscalate, setCmpEscalate] = useState(false);
   const [cmpDesc, setCmpDesc] = useState("");
   const [cieCourseFilter, setCieCourseFilter] = useState("all");
@@ -90,6 +91,16 @@ export default function StudentPortal() {
   }, []);
 
   const studentCourses = studentMe.courses || [];
+  const courseFaculties = Array.from(
+    new Map(
+      studentCourses
+        .filter((sc) => sc.faculty_id)
+        .map((sc) => [
+          sc.faculty_id,
+          { faculty_id: sc.faculty_id, faculty_name: sc.faculty_name || "Instructor", course_code: sc.course_code },
+        ])
+    ).values()
+  );
   const hasMultipleCourses = studentCourses.length > 1;
   const cieScores = studentCourses.flatMap((course) =>
     (course.cie_scores || []).map((score) => ({
@@ -575,13 +586,14 @@ export default function StudentPortal() {
                   <div className="font-semibold text-[var(--ink)] truncate">{r.title}</div>
                   <div className="text-[11px] text-[var(--muted)] font-mono">
                     {r.subject_code} • {r.resource_type}
+                    {r.file_ext ? ` (${r.file_ext})` : ""}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={async () => {
                     try {
-                      await downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}.pdf`);
+                      await downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}${r.file_ext || ".pdf"}`);
                     } catch (err) {
                       setToast({ msg: err.message || "Failed to download resource.", type: "error" });
                     }
@@ -631,13 +643,19 @@ export default function StudentPortal() {
               }
               const res = await api("/complaints", {
                 method: "POST",
-                body: { category: cmpCategory, escalate_to_principal: cmpEscalate, description: cmpDesc.trim() },
+                body: {
+                  category: cmpCategory,
+                  against_faculty_id: cmpAgainstFacId ? Number(cmpAgainstFacId) : null,
+                  escalate_to_principal: cmpEscalate,
+                  description: cmpDesc.trim(),
+                },
               }).catch((e2) => {
                 setToast({ msg: e2.message, type: "error" });
                 return null;
               });
               if (res) {
                 setCmpDesc("");
+                setCmpAgainstFacId("");
                 setToast({ msg: `Filed ${res.reference_code} -> ${res.escalated_to}`, type: "success" });
                 loadAll();
               }
@@ -655,6 +673,21 @@ export default function StudentPortal() {
               <option value="facilities">Facilities</option>
               <option value="other">Other</option>
             </select>
+            {courseFaculties.length > 0 && (
+              <select
+                aria-label="Regarding faculty (optional)"
+                value={cmpAgainstFacId}
+                onChange={(e) => setCmpAgainstFacId(e.target.value)}
+                className="field-select"
+              >
+                <option value="">General / Department (no specific faculty)</option>
+                {courseFaculties.map((f) => (
+                  <option key={f.faculty_id} value={f.faculty_id}>
+                    Regarding {f.faculty_name} ({f.course_code}) — kept private from them
+                  </option>
+                ))}
+              </select>
+            )}
             <textarea
               required
               minLength={5}
@@ -687,7 +720,10 @@ export default function StudentPortal() {
               complaints.map((c) => (
                 <div key={c.complaint_id} className="editorial-soft p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-[var(--ink)] tabular-nums">{c.reference_code}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono font-semibold text-[var(--ink)] tabular-nums">{c.reference_code}</span>
+                      <span className="pill pill-neutral !text-[10px]">{c.escalated_to}</span>
+                    </div>
                     <span className="pill pill-lilac">{c.status}</span>
                   </div>
                   <div className="text-[var(--ink-body)] leading-relaxed">{c.description}</div>

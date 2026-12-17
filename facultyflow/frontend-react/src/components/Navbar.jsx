@@ -75,7 +75,8 @@ export default function Navbar() {
   const isCredentialAuthorized = (u) =>
     ["admin", "hod", "faculty"].includes((u?.role || "").trim().toLowerCase());
   const isStaff = isCredentialAuthorized(user);
-  const isAdmin = role === "admin";
+  const isAdmin = role === "admin" || role === "hod";
+  const isPrincipal = role === "principal";
 
   const links = !user
     ? []
@@ -95,6 +96,8 @@ export default function Navbar() {
           : []),
         ...(isAdmin ? [{ to: "/admin", label: "Admin", Icon: IconShield }] : []),
       ]
+    : isPrincipal
+    ? [{ to: "/admin", label: "Grievance Desk", Icon: IconShield }]
     : role === "student"
     ? [{ to: "/student", label: "My Portal", Icon: IconGraduationCap }]
     : [];

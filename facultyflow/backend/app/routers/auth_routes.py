@@ -90,7 +90,7 @@ def delete_user(user_id: int, db: Session = Depends(get_db),
     u = db.get(User, user_id)
     if not u:
         raise HTTPException(404, "User not found")
-    if u.role == "admin" and db.query(User).filter(User.role == "admin").count() <= 1:
+    if u.role in ("admin", "hod") and db.query(User).filter(User.role.in_(("admin", "hod"))).count() <= 1:
         raise HTTPException(400, "Cannot delete the final admin account")
     db.delete(u)
     db.commit()

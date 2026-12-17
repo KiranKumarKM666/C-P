@@ -51,8 +51,12 @@ def get_current_user(
 
 def require_role(*roles):
     """Dependency: the role is checked on the server for every request."""
+    allowed = set(roles)
+    if "admin" in allowed:
+        allowed.add("hod")
+
     def checker(user: User = Depends(get_current_user)) -> User:
-        if user.role not in roles:
+        if user.role not in allowed:
             raise HTTPException(403, "Access denied")
         return user
     return checker
@@ -63,7 +67,7 @@ def get_course_for_user(db: Session, user: User, course_id: int) -> Course:
     course = db.get(Course, course_id)
     if course is None:
         raise HTTPException(404, "Course not found")
-    if user.role == "admin":
+    if user.role in ("admin", "hod"):
         return course
     if user.role == "faculty" and course.faculty_id == user.user_id:
         return course

@@ -58,9 +58,11 @@ export default function Attendance() {
   const [scanError, setScanError] = useState("");
   const [scanLoading, setScanLoading] = useState(false);
   const [scanFileName, setScanFileName] = useState("");
+  const [markRemainingPresent, setMarkRemainingPresent] = useState(false);
 
   const bulkFileInputRef = useRef(null);
   const quickFileInputRef = useRef(null);
+  const skipNextDebounceRef = useRef(false);
 
   // Quick Enroll Modal right inside Attendance
   const [addOpen, setAddOpen] = useState(false);
@@ -154,6 +156,22 @@ export default function Attendance() {
     setEditReason("");
   }, [selectedCourseId, date, period, isLab]);
 
+  useEffect(() => {
+    if (skipNextDebounceRef.current) {
+      skipNextDebounceRef.current = false;
+      return;
+    }
+    if (!selectedCourseId) return;
+    if (!quickPresentText.trim() && !quickAbsentText.trim()) {
+      setQuickCheck(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      runQuickCheck();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [quickPresentText, quickAbsentText, selectedCourseId, markRemainingPresent]);
+
   const handleSaveRollCall = async () => {
     if (!selectedCourseId) {
       setToast({ msg: "Select an active course first.", type: "error" });
@@ -234,7 +252,43 @@ export default function Attendance() {
     };
   };
 
+  const applyMatchesToRollDraft = (res, overrides = {}, fillUnlistedPresent = markRemainingPresent) => {
+    const pList = res?.present_list || [];
+    const aList = res?.absent_list || [];
+    if (pList.length === 0 && aList.length === 0) return;
+    const matchedIds = new Set();
+    setRollDraft((prev) => {
+      const next = { ...prev };
+      pList.forEach((item) => {
+        if (!item?.student_id) return;
+        matchedIds.add(item.student_id);
+        const effStatus = overrides[item.usn] || item.status || "Present";
+        next[item.student_id] = {
+          status: effStatus,
+          reason: item.reason ?? prev[item.student_id]?.reason ?? "",
+        };
+      });
+      aList.forEach((item) => {
+        if (!item?.student_id) return;
+        matchedIds.add(item.student_id);
+        next[item.student_id] = {
+          status: item.status || "Absent",
+          reason: item.reason ?? prev[item.student_id]?.reason ?? "",
+        };
+      });
+      if (fillUnlistedPresent) {
+        students.forEach((s) => {
+          if (!matchedIds.has(s.student_id)) {
+            next[s.student_id] = { status: "Present", reason: prev[s.student_id]?.reason || "" };
+          }
+        });
+      }
+      return next;
+    });
+  };
+
   const applyScanResponse = (res) => {
+    skipNextDebounceRef.current = true;
     setQuickPresentText((res?.present_tokens || []).join(", "));
     setQuickAbsentText((res?.absent_tokens || []).join(", "));
     const overrides = {};
@@ -248,6 +302,7 @@ export default function Attendance() {
     setScanResult(res);
     setScanError("");
     setQuickCheck(buildCheckState(res, {}));
+    applyMatchesToRollDraft(res, overrides, markRemainingPresent);
   };
 
   const runAttendanceScan = async ({ scanFile = null, scanRawText = "" }) => {
@@ -366,7 +421,10 @@ export default function Attendance() {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const res = await api(`/attendance/preview?course_id=${selectedCourseId}`, { method: "POST", body: fd });
+      const res = await api(
+        `/attendance/preview?course_id=${selectedCourseId}&default_period=${Number(period)}`,
+        { method: "POST", body: fd }
+      );
       setSheetPreview(res);
       setPreview(null);
     } catch (err) {
@@ -534,12 +592,14 @@ export default function Attendance() {
           course_id: selectedCourseId,
           present_tokens: presentTokens,
           absent_tokens: absentTokens,
+          status_overrides: statusOverrides,
         },
       });
       const checkState = buildCheckState(res, scanResolutions);
       setScanResolutions(checkState.prunedResolutions);
       setScanResult(res);
       setQuickCheck(checkState);
+      applyMatchesToRollDraft(res, statusOverrides, markRemainingPresent);
       return checkState;
     } catch (err) {
       const msg = err?.message || "Failed to verify USNs.";
@@ -612,6 +672,7 @@ export default function Attendance() {
           period: Number(period),
           present_usns: presentTokens,
           absent_usns: absentTokens,
+          mark_remaining_present: markRemainingPresent,
           resolutions: validResolutions,
           status_overrides: statusOverrides,
         },
@@ -746,6 +807,7 @@ export default function Attendance() {
                 <input
                   id="attendance-date-input"
                   type="date"
+                  max={getLocalISODate()}
                   value={date}
                   onChange={(e) => {
                     setDate(e.target.value);
@@ -1140,6 +1202,30 @@ export default function Attendance() {
                 {previewingSheet ? "Previewing..." : "Preview Multi-Date CSV"}
               </button>
             </div>
+
+            {scanResult && !preview && !sheetPreview && (
+              <div className="editorial-soft p-3 flex flex-wrap items-center justify-between gap-2 text-xs border border-[var(--border)]">
+                <div className="min-w-0">
+                  <div className="font-semibold text-[var(--ink)] tabular-nums">
+                    Synced to table &amp; Quick Entry: {scanResult.present_list?.length || 0} Present,{" "}
+                    {scanResult.absent_list?.length || 0} Absent
+                  </div>
+                  <div className="text-[11px] text-[var(--muted)]">
+                    Click Commit below (or Save Attendance in the Roll-Call table) to persist for {date} P{period}.
+                  </div>
+                </div>
+                {scanResult.summary?.can_commit && (
+                  <button
+                    type="button"
+                    disabled={quickSaving}
+                    onClick={handleQuickUpload}
+                    className="btn-ink !min-h-[32px] !py-1 !px-3 !text-xs shrink-0"
+                  >
+                    {quickSaving ? "Saving..." : "Commit Verified Scan"}
+                  </button>
+                )}
+              </div>
+            )}
           </form>
 
           {/* Quick Present & Absent Entry Card */}
@@ -1260,6 +1346,16 @@ export default function Attendance() {
                 ))}
               </div>
             )}
+
+            <label className="flex items-center gap-2 text-[11px] text-[var(--ink-body)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={markRemainingPresent}
+                onChange={(e) => setMarkRemainingPresent(e.target.checked)}
+                className="rounded accent-[var(--accent)]"
+              />
+              <span>Mark all remaining unlisted students Present when uploading</span>
+            </label>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
@@ -1648,16 +1744,29 @@ export default function Attendance() {
                   if (committingSheet) return;
                   setCommittingSheet(true);
                   try {
+                    const importedDates = [...new Set((sheetPreview.valid_records || []).map((r) => r.date).filter(Boolean))];
+                    const importedPeriods = [...new Set((sheetPreview.valid_records || []).map((r) => Number(r.period)).filter(Boolean))];
                     const res = await api(`/attendance/commit?course_id=${selectedCourseId}`, {
                       method: "POST",
                       body: sheetPreview.valid_records,
                     });
-                    setToast({ msg: `Imported ${res.imported}, updated ${res.updated}.`, type: "success" });
+                    const lockedNote = res.skipped_locked ? ` (${res.skipped_locked} locked skipped)` : "";
+                    setToast({
+                      msg: `Imported ${res.imported}, updated ${res.updated}${lockedNote}.`,
+                      type: "success",
+                    });
                     setSheetPreview(null);
                     setFile(null);
                     setRawText("");
                     if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
-                    loadAll();
+                    if (importedPeriods.length === 1 && importedPeriods[0] !== Number(period)) {
+                      setPeriod(importedPeriods[0]);
+                    }
+                    if (importedDates.length === 1 && importedDates[0] !== date) {
+                      setDate(importedDates[0]);
+                    } else {
+                      loadAll();
+                    }
                   } catch (err) {
                     setToast({ msg: err.message || "Failed to commit spreadsheet rows.", type: "error" });
                   } finally {
