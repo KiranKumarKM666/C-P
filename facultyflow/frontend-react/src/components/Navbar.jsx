@@ -35,7 +35,10 @@ export default function Navbar() {
         { to: "/deficits", label: "Needs Attention" },
         { to: "/reports", label: "Reports" },
         ...(isCredentialAuthorized(user)
-          ? [{ to: "/credentials", label: "Student Credentials" }]
+          ? [
+              { to: "/credentials", label: "Student Credentials" },
+              { to: "/document-registry", label: "Document Registry" },
+            ]
           : []),
         ...(isHod ? [{ to: "/admin", label: "Admin" }] : []),
       ]

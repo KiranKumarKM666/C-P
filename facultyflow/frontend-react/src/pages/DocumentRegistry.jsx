@@ -1,0 +1,493 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api, downloadBlob, getUser } from "../api";
+import { Toast } from "../components/Toast";
+import { isCredentialAuthorized, toApiPath } from "./StudentCredentials";
+
+const CATEGORY_OPTIONS = [
+  { id: "all", label: "All Sections" },
+  { id: "aadhaar", label: "Aadhaar Card" },
+  { id: "photos", label: "Photos" },
+  { id: "documents", label: "Documents" },
+];
+
+const CATEGORY_META = {
+  aadhaar: { label: "Aadhaar", badgeClass: "pill-lilac" },
+  photos: { label: "Photos", badgeClass: "pill-green" },
+  documents: { label: "Documents", badgeClass: "pill-amber" },
+};
+
+function formatBytes(bytes) {
+  const num = Number(bytes || 0);
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatTimestamp(iso) {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  } catch {
+    return String(iso).slice(0, 16);
+  }
+}
+
+export default function DocumentRegistry() {
+  const user = getUser();
+  const authorized = isCredentialAuthorized(user);
+  const navigate = useNavigate();
+
+  const [records, setRecords] = useState([]);
+  const [summary, setSummary] = useState({
+    total_records: 0,
+    total_bytes: 0,
+    unique_students: 0,
+    counts: { aadhaar: 0, photos: 0, documents: 0, total: 0 },
+  });
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("all");
+  const [busyId, setBusyId] = useState(null);
+
+  const [preview, setPreview] = useState(null);
+  const previewUrlRef = useRef(null);
+  const [toast, setToast] = useState({ msg: "", type: "success" });
+
+  const revokePreviewUrl = useCallback(() => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokePreviewUrl();
+    };
+  }, [revokePreviewUrl]);
+
+  const fetchRecords = useCallback(async () => {
+    if (!authorized) return;
+    setLoading(true);
+    setLoadError("");
+    try {
+      const data = await api("/student-credentials/records");
+      setRecords(Array.isArray(data?.records) ? data.records : []);
+      setSummary({
+        total_records: Number(data?.total_records || 0),
+        total_bytes: Number(data?.total_bytes || 0),
+        unique_students: Number(data?.unique_students || 0),
+        counts: data?.counts || { aadhaar: 0, photos: 0, documents: 0, total: 0 },
+      });
+    } catch (err) {
+      setLoadError(err.message || "Failed to load document registry.");
+    } finally {
+      setLoading(false);
+    }
+  }, [authorized]);
+
+  useEffect(() => {
+    if (!authorized) return;
+    fetchRecords();
+  }, [authorized, fetchRecords]);
+
+  const filteredRecords = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return records.filter((rec) => {
+      if (category !== "all" && rec.category !== category) return false;
+      if (!q) return true;
+      const haystack = [
+        rec.usn,
+        rec.roll_number,
+        rec.student_name,
+        rec.original_filename,
+        rec.label,
+        rec.file_type,
+        rec.file_path,
+        rec.uploaded_by_name,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [records, search, category]);
+
+  const closePreview = () => {
+    revokePreviewUrl();
+    setPreview(null);
+  };
+
+  const handlePreview = async (item) => {
+    if (!authorized) return;
+    setBusyId(item.credential_id);
+    try {
+      const viewPath = toApiPath(item.view_url || `/api/student-credentials/files/${item.credential_id}/view`);
+      const blob = await downloadBlob(viewPath);
+      const mime = item.mime_type || item.file_type || blob.type || "application/octet-stream";
+
+      revokePreviewUrl();
+      if (mime.startsWith("text/")) {
+        const textContent = await blob.text();
+        setPreview({
+          url: null,
+          filename: item.original_filename,
+          mimeType: mime,
+          textContent,
+          item,
+        });
+      } else {
+        const url = URL.createObjectURL(blob);
+        previewUrlRef.current = url;
+        setPreview({
+          url,
+          filename: item.original_filename,
+          mimeType: mime,
+          textContent: null,
+          item,
+        });
+      }
+    } catch (err) {
+      setToast({ msg: err.message || "Preview failed", type: "error" });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDownload = async (item) => {
+    if (!authorized) return;
+    setBusyId(item.credential_id);
+    try {
+      const dlPath = toApiPath(item.download_url || `/api/student-credentials/files/${item.credential_id}/download`);
+      const blob = await downloadBlob(dlPath);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = item.original_filename || `credential-${item.credential_id}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setToast({ msg: err.message || "Download failed", type: "error" });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (!authorized) {
+    return (
+      <div className="max-w-3xl mx-auto p-6">
+        <div role="alert" className="editorial-card p-6 space-y-3" data-testid="registry-access-denied">
+          <span className="pill pill-red">Access Denied</span>
+          <h1 className="font-serif-display text-2xl font-medium">Document Registry Restricted</h1>
+          <p className="text-sm text-[var(--muted)]">
+            Only HOD, Admin, and Faculty users are authorized to view stored student document records.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6" data-testid="document-registry-page">
+      <Toast message={toast.msg} type={toast.type} onClear={() => setToast({ msg: "", type: "success" })} />
+
+      {/* Header & Summary */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="font-serif-display text-2xl sm:text-3xl font-normal">Document Registry</h1>
+          <p className="text-xs text-[var(--muted)] mt-0.5">
+            Centralized database index of all uploaded Aadhaar cards, photos, and student documents (USNs 066–137)
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="pill pill-neutral font-mono" data-testid="registry-total-records">
+            {summary.total_records} Records
+          </span>
+          <span className="pill pill-lilac font-mono" data-testid="registry-unique-students">
+            {summary.unique_students} Students
+          </span>
+          <span className="pill pill-green font-mono">
+            {summary.counts?.aadhaar || 0} Aadhaar
+          </span>
+          <span className="pill pill-amber font-mono">
+            {summary.counts?.photos || 0} Photos
+          </span>
+          <span className="pill pill-neutral font-mono">
+            {summary.counts?.documents || 0} Docs
+          </span>
+          <span className="pill pill-neutral font-mono">
+            {formatBytes(summary.total_bytes)}
+          </span>
+        </div>
+      </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] text-xs font-medium flex flex-wrap items-center justify-between gap-2"
+        >
+          <span>{loadError}</span>
+          <button type="button" onClick={fetchRecords} className="btn-outline !min-h-[30px] !py-1 !px-3 !text-xs">
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Search & Filter Toolbar */}
+      <div className="editorial-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[220px]">
+          <input
+            type="search"
+            data-testid="registry-search-input"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search USN, student name, filename, label, or uploader..."
+            aria-label="Search document records"
+            className="field-input !min-h-[36px] !py-1.5 !text-xs max-w-md"
+          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CATEGORY_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`registry-filter-${opt.id}`}
+                onClick={() => setCategory(opt.id)}
+                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                  category === opt.id
+                    ? "bg-[var(--ink)] text-white"
+                    : "bg-[var(--bg-soft)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate("/credentials")}
+            className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
+          >
+            ← Student Folders
+          </button>
+          <button
+            type="button"
+            onClick={fetchRecords}
+            disabled={loading}
+            className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
+          >
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+        </div>
+      </div>
+
+      {/* Records List */}
+      {loading && records.length === 0 ? (
+        <div className="editorial-card p-8 text-center text-xs text-[var(--muted)]">
+          Loading document registry...
+        </div>
+      ) : filteredRecords.length === 0 ? (
+        <div className="editorial-card p-8 text-center space-y-2" data-testid="registry-empty">
+          <div className="text-sm font-medium text-[var(--ink)]">
+            {records.length === 0 ? "No documents uploaded yet" : "No matching document records"}
+          </div>
+          <p className="text-xs text-[var(--muted)]">
+            {records.length === 0
+              ? "Open a student folder in Student Credentials to upload Aadhaar cards, photos, or documents."
+              : "Try clearing the search query or switching the section filter."}
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Desktop / Tablet Table */}
+          <div className="hidden md:block editorial-card overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs" data-testid="registry-table">
+              <thead>
+                <tr className="border-b border-[var(--border)] text-[10px] uppercase tracking-wider text-[var(--muted)]">
+                  <th className="py-3 px-4">Student / USN</th>
+                  <th className="py-3 px-3">Section</th>
+                  <th className="py-3 px-3">Document &amp; Label</th>
+                  <th className="py-3 px-3">Type &amp; Size</th>
+                  <th className="py-3 px-3">Storage Path</th>
+                  <th className="py-3 px-3">Uploaded By &amp; Time</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {filteredRecords.map((rec) => {
+                  const meta = CATEGORY_META[rec.category] || { label: rec.category, badgeClass: "pill-neutral" };
+                  const isBusy = busyId === rec.credential_id;
+                  return (
+                    <tr key={rec.credential_id} data-testid={`registry-row-${rec.credential_id}`} className="hover:bg-[var(--bg-soft)]/50">
+                      <td className="py-3 px-4 align-top">
+                        <div className="font-mono font-semibold text-[var(--ink)]">{rec.usn}</div>
+                        <div className="text-[11px] text-[var(--muted)]">{rec.student_name || `Roll ${rec.roll_number}`}</div>
+                      </td>
+                      <td className="py-3 px-3 align-top">
+                        <span className={`pill ${meta.badgeClass}`}>{meta.label}</span>
+                      </td>
+                      <td className="py-3 px-3 align-top max-w-[220px]">
+                        <div className="font-medium text-[var(--ink)] truncate" title={rec.original_filename}>
+                          {rec.original_filename}
+                        </div>
+                        {rec.label && (
+                          <div className="text-[11px] text-[var(--muted)] truncate" title={rec.label}>
+                            Label: {rec.label}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 align-top font-mono text-[11px]">
+                        <div>{rec.file_type}</div>
+                        <div className="text-[var(--muted)]">{formatBytes(rec.file_size)}</div>
+                      </td>
+                      <td className="py-3 px-3 align-top font-mono text-[11px] max-w-[220px]">
+                        <div className="truncate text-[var(--ink-body)]" title={rec.file_path}>
+                          {rec.file_path}
+                        </div>
+                        <div className="text-[10px] text-[var(--muted)]">
+                          SHA-256: {String(rec.sha256 || "").slice(0, 12)}…
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 align-top text-[11px]">
+                        <div className="font-medium text-[var(--ink)]">{rec.uploaded_by_name}</div>
+                        <div className="text-[var(--muted)]">{formatTimestamp(rec.uploaded_at)}</div>
+                      </td>
+                      <td className="py-3 px-4 align-top text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handlePreview(rec)}
+                            className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]"
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDownload(rec)}
+                            className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]"
+                          >
+                            Download
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/credentials?usn=${encodeURIComponent(rec.usn)}`)}
+                            className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]"
+                          >
+                            Folder
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Card Layout */}
+          <div className="grid grid-cols-1 gap-3 md:hidden" data-testid="registry-mobile-list">
+            {filteredRecords.map((rec) => {
+              const meta = CATEGORY_META[rec.category] || { label: rec.category, badgeClass: "pill-neutral" };
+              const isBusy = busyId === rec.credential_id;
+              return (
+                <div key={rec.credential_id} className="editorial-card p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-[var(--ink)]">{rec.usn}</span>
+                    <span className={`pill ${meta.badgeClass}`}>{meta.label}</span>
+                  </div>
+                  <div className="font-medium text-[var(--ink)] break-all">{rec.original_filename}</div>
+                  {rec.label && <div className="text-[11px] text-[var(--muted)]">Label: {rec.label}</div>}
+                  <div className="font-mono text-[11px] text-[var(--muted)] break-all">{rec.file_path}</div>
+                  <div className="text-[11px] text-[var(--muted)]">
+                    {rec.file_type} • {formatBytes(rec.file_size)} • By {rec.uploaded_by_name} on {formatTimestamp(rec.uploaded_at)}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handlePreview(rec)}
+                      className="btn-outline !min-h-[30px] !py-0.5 !px-2.5 !text-[11px]"
+                    >
+                      View
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleDownload(rec)}
+                      className="btn-outline !min-h-[30px] !py-0.5 !px-2.5 !text-[11px]"
+                    >
+                      Download
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/credentials?usn=${encodeURIComponent(rec.usn)}`)}
+                      className="btn-outline !min-h-[30px] !py-0.5 !px-2.5 !text-[11px]"
+                    >
+                      Open Folder
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* Preview Modal */}
+      {preview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${preview.filename}`}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="editorial-card max-w-4xl w-full max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="p-4 border-b border-[var(--border)] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="font-medium text-sm truncate">{preview.filename}</div>
+                <div className="font-mono text-[11px] text-[var(--muted)]">
+                  {preview.item?.usn} • {preview.mimeType}
+                </div>
+              </div>
+              <button type="button" onClick={closePreview} className="btn-outline !min-h-[32px] !py-1 !px-3 !text-xs">
+                Close
+              </button>
+            </div>
+            <div className="p-4 overflow-auto flex-1 bg-[var(--bg-canvas)] flex items-center justify-center min-h-[280px]">
+              {preview.textContent !== null ? (
+                <pre className="w-full text-xs font-mono whitespace-pre-wrap break-words bg-[var(--bg-surface)] p-4 rounded-xl border border-[var(--border)] max-h-[68dvh] overflow-auto">
+                  {preview.textContent}
+                </pre>
+              ) : preview.mimeType.startsWith("image/") ? (
+                <img src={preview.url} alt={preview.filename} className="max-h-[68dvh] max-w-full rounded-lg object-contain" />
+              ) : preview.mimeType === "application/pdf" ? (
+                <iframe title={preview.filename} src={preview.url} className="w-full h-[68dvh] rounded-lg border border-[var(--border)]" />
+              ) : (
+                <div className="text-center space-y-3 p-6">
+                  <p className="text-xs text-[var(--muted)]">
+                    Inline browser preview is not available for <span className="font-mono">{preview.mimeType}</span>.
+                  </p>
+                  <button type="button" onClick={() => handleDownload(preview.item)} className="btn-coral text-xs">
+                    Download File
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

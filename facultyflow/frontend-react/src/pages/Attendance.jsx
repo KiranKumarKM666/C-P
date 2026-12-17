@@ -37,6 +37,12 @@ export default function Attendance() {
   const [editReason, setEditReason] = useState("");
   const [toast, setToast] = useState({ msg: "", type: "success" });
 
+  // Quick Present & Absent Entry (below Bulk & Smart Upload)
+  const [quickPresentText, setQuickPresentText] = useState("");
+  const [quickAbsentText, setQuickAbsentText] = useState("");
+  const [quickCheck, setQuickCheck] = useState(null);
+  const [quickSaving, setQuickSaving] = useState(false);
+
   // Quick Enroll Modal right inside Attendance
   const [addOpen, setAddOpen] = useState(false);
   const [newUsn, setNewUsn] = useState("");
@@ -238,6 +244,142 @@ export default function Attendance() {
       loadAll();
     } catch (err) {
       setToast({ msg: err.message, type: "error" });
+    }
+  };
+
+  const resolveQuickTokens = (raw) => {
+    const tokens = String(raw || "")
+      .split(/[\s,;]+/)
+      .map((t) => t.trim().toUpperCase())
+      .filter(Boolean);
+
+    const matched = [];
+    const unknown = [];
+    const ambiguous = [];
+    const seenIds = new Set();
+
+    for (const tok of tokens) {
+      const exact = students.find((s) => (s.usn || "").toUpperCase() === tok);
+      if (exact) {
+        if (!seenIds.has(exact.student_id)) {
+          seenIds.add(exact.student_id);
+          matched.push({ token: tok, student: exact });
+        }
+        continue;
+      }
+
+      if (/^\d{1,3}$/.test(tok)) {
+        const padded = tok.padStart(3, "0");
+        const candidates = students.filter((s) => (s.usn || "").toUpperCase().endsWith(padded));
+        if (candidates.length === 1) {
+          const st = candidates[0];
+          if (!seenIds.has(st.student_id)) {
+            seenIds.add(st.student_id);
+            matched.push({ token: tok, student: st });
+          }
+          continue;
+        }
+        if (candidates.length > 1) {
+          ambiguous.push(`${tok} (matches ${candidates.map((c) => c.usn).join(", ")})`);
+          continue;
+        }
+      }
+
+      unknown.push(tok);
+    }
+
+    return { matched, unknown, ambiguous };
+  };
+
+  const runQuickCheck = () => {
+    if (!quickPresentText.trim() && !quickAbsentText.trim()) {
+      const emptyResult = {
+        present: [],
+        absent: [],
+        unknown: [],
+        ambiguous: [],
+        conflicts: [],
+        error: "Enter at least one USN or last 3 roll digits in Present or Absent.",
+      };
+      setQuickCheck(emptyResult);
+      return emptyResult;
+    }
+
+    const pRes = resolveQuickTokens(quickPresentText);
+    const aRes = resolveQuickTokens(quickAbsentText);
+
+    const presentIds = new Set(pRes.matched.map((m) => m.student.student_id));
+    const conflicts = aRes.matched
+      .filter((m) => presentIds.has(m.student.student_id))
+      .map((m) => `${m.student.usn} (${m.student.name})`);
+
+    const result = {
+      present: pRes.matched,
+      absent: aRes.matched,
+      unknown: [...pRes.unknown, ...aRes.unknown],
+      ambiguous: [...pRes.ambiguous, ...aRes.ambiguous],
+      conflicts,
+      error: "",
+    };
+    setQuickCheck(result);
+    return result;
+  };
+
+  const handleQuickUpload = async (e) => {
+    e?.preventDefault?.();
+    const check = runQuickCheck();
+    if (check.error) {
+      return setToast({ msg: check.error, type: "error" });
+    }
+    if (check.unknown.length > 0 || check.ambiguous.length > 0 || check.conflicts.length > 0) {
+      return setToast({
+        msg: "Fix the flagged USN errors or conflicts before uploading attendance.",
+        type: "error",
+      });
+    }
+    if (!selectedCourseId) {
+      return setToast({ msg: "Select an active course first.", type: "error" });
+    }
+
+    setQuickSaving(true);
+    try {
+      const nextDraft = { ...rollDraft };
+      for (const m of check.present) {
+        nextDraft[m.student.student_id] = {
+          status: "Present",
+          reason: nextDraft[m.student.student_id]?.reason || "",
+        };
+      }
+      for (const m of check.absent) {
+        nextDraft[m.student.student_id] = {
+          status: "Absent",
+          reason: nextDraft[m.student.student_id]?.reason || "",
+        };
+      }
+      setRollDraft(nextDraft);
+
+      const payload = students.map((s) => ({
+        student_id: s.student_id,
+        status: nextDraft[s.student_id]?.status || "Present",
+        reason: nextDraft[s.student_id]?.reason || "",
+      }));
+
+      const res = await api("/attendance", {
+        method: "POST",
+        body: { course_id: selectedCourseId, date, records: payload },
+      });
+      setToast({
+        msg: `Uploaded ${check.present.length} Present and ${check.absent.length} Absent (${res.saved} total saved for ${res.date}).`,
+        type: "success",
+      });
+      setQuickPresentText("");
+      setQuickAbsentText("");
+      setQuickCheck(null);
+      loadAll();
+    } catch (err) {
+      setToast({ msg: err.message || "Failed to upload attendance.", type: "error" });
+    } finally {
+      setQuickSaving(false);
     }
   };
 
@@ -513,6 +655,144 @@ export default function Attendance() {
                 Preview Multi-Date CSV
               </button>
             </div>
+          </form>
+
+          {/* Quick Present & Absent Entry Card (below Bulk & Smart Upload) */}
+          <form
+            onSubmit={handleQuickUpload}
+            data-testid="quick-present-absent-card"
+            className="editorial-card p-4 space-y-3 text-xs"
+          >
+            <div>
+              <h2 className="font-serif-display text-base font-medium">Quick Present &amp; Absent Entry</h2>
+              <p className="text-[11px] text-[var(--muted)]">
+                Type last 3 digits (e.g. <span className="font-mono">066, 067</span>) or full USNs (e.g.{" "}
+                <span className="font-mono">3BR25AI066</span>) separated by commas or spaces
+              </p>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="editorial-soft p-3 space-y-1.5">
+                <label
+                  htmlFor="quick-present-input"
+                  className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--mint-ink)]"
+                >
+                  Present USNs / Last 3 Digits
+                </label>
+                <textarea
+                  id="quick-present-input"
+                  data-testid="quick-present-input"
+                  rows={3}
+                  value={quickPresentText}
+                  onChange={(e) => {
+                    setQuickPresentText(e.target.value);
+                    setQuickCheck(null);
+                  }}
+                  placeholder={"066, 067, 068\n3BR25AI070"}
+                  className="field-input !min-h-[72px] font-mono !text-xs resize-y"
+                />
+              </div>
+
+              <div className="editorial-soft p-3 space-y-1.5">
+                <label
+                  htmlFor="quick-absent-input"
+                  className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--pink-err-ink)]"
+                >
+                  Absent USNs / Last 3 Digits
+                </label>
+                <textarea
+                  id="quick-absent-input"
+                  data-testid="quick-absent-input"
+                  rows={3}
+                  value={quickAbsentText}
+                  onChange={(e) => {
+                    setQuickAbsentText(e.target.value);
+                    setQuickCheck(null);
+                  }}
+                  placeholder={"069, 071\n3BR25AI072"}
+                  className="field-input !min-h-[72px] font-mono !text-xs resize-y"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="quick-check-btn"
+                onClick={runQuickCheck}
+                className="btn-outline !min-h-[36px] !py-1.5 !text-xs"
+              >
+                Check &amp; Verify USNs
+              </button>
+              <button
+                type="submit"
+                data-testid="quick-upload-btn"
+                disabled={quickSaving}
+                className="btn-coral !min-h-[36px] !py-1.5 !text-xs"
+              >
+                {quickSaving ? "Uploading..." : "Upload Attendance"}
+              </button>
+            </div>
+
+            {quickCheck && (
+              <div
+                data-testid="quick-check-summary"
+                className="editorial-soft p-3 space-y-2 border border-[var(--border)]"
+              >
+                {quickCheck.error && (
+                  <div role="alert" className="text-[var(--pink-err-ink)] font-medium">
+                    {quickCheck.error}
+                  </div>
+                )}
+
+                {!quickCheck.error && (
+                  <>
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className="pill pill-green font-mono">
+                        Present: {quickCheck.present.length}
+                      </span>
+                      <span className="pill pill-red font-mono">
+                        Absent: {quickCheck.absent.length}
+                      </span>
+                      {(quickCheck.unknown.length > 0 || quickCheck.ambiguous.length > 0 || quickCheck.conflicts.length > 0) && (
+                        <span className="pill pill-amber font-mono">
+                          Errors: {quickCheck.unknown.length + quickCheck.ambiguous.length + quickCheck.conflicts.length}
+                        </span>
+                      )}
+                    </div>
+
+                    {quickCheck.unknown.length > 0 && (
+                      <div role="alert" className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)]">
+                        <span className="font-semibold">Not found in this course:</span>{" "}
+                        <span className="font-mono">{quickCheck.unknown.join(", ")}</span>
+                      </div>
+                    )}
+
+                    {quickCheck.ambiguous.length > 0 && (
+                      <div role="alert" className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)]">
+                        <span className="font-semibold">Ambiguous roll digits (enter full USN):</span>{" "}
+                        <span className="font-mono">{quickCheck.ambiguous.join("; ")}</span>
+                      </div>
+                    )}
+
+                    {quickCheck.conflicts.length > 0 && (
+                      <div role="alert" className="p-2 rounded-lg bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)]">
+                        <span className="font-semibold">In both Present &amp; Absent:</span>{" "}
+                        <span className="font-mono">{quickCheck.conflicts.join(", ")}</span>
+                      </div>
+                    )}
+
+                    {quickCheck.unknown.length === 0 &&
+                      quickCheck.ambiguous.length === 0 &&
+                      quickCheck.conflicts.length === 0 && (
+                        <div className="text-[var(--mint-ink)] font-medium">
+                          All USNs verified cleanly. Click &ldquo;Upload Attendance&rdquo; to save for {date}.
+                        </div>
+                      )}
+                  </>
+                )}
+              </div>
+            )}
           </form>
         </div>
       </div>

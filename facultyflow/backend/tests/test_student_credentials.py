@@ -630,3 +630,56 @@ def test_non_ascii_unicode_digits_in_usn_rejected(cred_env):
 
     assert not storage_dir.exists() or not any(storage_dir.rglob("*"))
 
+
+def test_document_registry_endpoint_filters_and_rbac(cred_env):
+    client, _, headers, _, _ = cred_env
+    hod = headers["hod"]
+    fac = headers["faculty"]
+    stu = headers["student"]
+
+    # Unauthenticated and unauthorized roles -> 401 / 403
+    assert client.get(f"{API}/records").status_code == 401
+    assert client.get(f"{API}/records", headers=stu).status_code == 403
+
+    # Upload two documents across two USNs and categories
+    r1 = client.post(
+        f"{API}/folders/066/aadhaar",
+        headers=hod,
+        data={"label": "Aadhaar Front"},
+        files={"file": ("aadhaar_066.pdf", _make_pdf_bytes(), "application/pdf")},
+    )
+    assert r1.status_code == 201
+
+    r2 = client.post(
+        f"{API}/folders/100/photos",
+        headers=fac,
+        data={"label": "ID Photo"},
+        files={"file": ("photo_100.png", _make_png_bytes(), "image/png")},
+    )
+    assert r2.status_code == 201
+
+    # Full registry
+    reg = client.get(f"{API}/records", headers=hod)
+    assert reg.status_code == 200
+    body = reg.json()
+    assert body["total_records"] == 2
+    assert body["unique_students"] == 2
+    assert body["counts"]["aadhaar"] == 1
+    assert body["counts"]["photos"] == 1
+    assert body["counts"]["documents"] == 0
+    assert body["total_bytes"] > 0
+
+    # Category filter
+    reg_aadhaar = client.get(f"{API}/records?category=aadhaar", headers=fac)
+    assert reg_aadhaar.status_code == 200
+    assert reg_aadhaar.json()["total_records"] == 1
+    assert reg_aadhaar.json()["records"][0]["usn"] == "3BR25AI066"
+    assert reg_aadhaar.json()["records"][0]["label"] == "Aadhaar Front"
+
+    # Search filter
+    reg_search = client.get(f"{API}/records?search=photo_100", headers=fac)
+    assert reg_search.status_code == 200
+    assert reg_search.json()["total_records"] == 1
+    assert reg_search.json()["records"][0]["usn"] == "3BR25AI100"
+
+

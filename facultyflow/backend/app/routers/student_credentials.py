@@ -13,6 +13,7 @@ from ..schemas import (
     CredentialFolderDetailOut,
     CredentialFolderListOut,
     CredentialItemOut,
+    CredentialRegistryOut,
 )
 from ..services import student_credentials as cred_service
 
@@ -25,6 +26,17 @@ def require_credential_staff(user: Annotated[User, Depends(get_current_user)]) -
     if (user.role or "").strip().lower() not in ALLOWED_CREDENTIAL_ROLES:
         raise HTTPException(403, "Access denied")
     return user
+
+
+@router.get("/records", response_model=CredentialRegistryOut)
+def list_credential_records(
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_credential_staff)],
+    search: Annotated[str | None, Query()] = None,
+    category: Annotated[str | None, Query()] = None,
+    usn: Annotated[str | None, Query()] = None,
+):
+    return cred_service.list_credential_records(db, search=search, category=category, usn=usn)
 
 
 @router.get("/folders", response_model=CredentialFolderListOut)

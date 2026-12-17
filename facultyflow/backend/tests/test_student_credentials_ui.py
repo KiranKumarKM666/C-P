@@ -396,3 +396,95 @@ def test_unauthorized_principal_hides_nav_and_denies_access(live_server):
         finally:
             context.close()
             browser.close()
+
+
+def test_document_registry_ui_and_rbac(live_server):
+    base_url, _, fixtures_dir = live_server
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = _new_context(browser, {"width": 1280, "height": 840})
+        page = context.new_page()
+
+        try:
+            _login_via_ui(page, base_url, "hod@college.edu", "admin123")
+            page.wait_for_url("**/dashboard", timeout=10000)
+
+            # Upload a file in folder 066 first
+            page.get_by_role("link", name="Student Credentials").click()
+            page.wait_for_url("**/credentials", timeout=10000)
+            page.locator('[data-testid="folder-card-3BR25AI066"]').click()
+            expect(page.locator('[data-testid="folder-workspace"]')).to_be_visible(timeout=10000)
+            page.locator('[data-testid="label-input-aadhaar"]').fill("Registry Test Aadhaar")
+            page.locator('[data-testid="file-input-aadhaar"]').set_input_files(
+                str(fixtures_dir / "aadhaar_066.pdf")
+            )
+            page.locator('[data-testid="upload-btn-aadhaar"]').click()
+            expect(page.locator('[data-testid="section-aadhaar"]')).to_contain_text("aadhaar_066.pdf", timeout=10000)
+
+            # Navigate to Document Registry tab
+            reg_link = page.get_by_role("link", name="Document Registry")
+            expect(reg_link).to_be_visible(timeout=10000)
+            reg_link.click()
+            page.wait_for_url("**/document-registry", timeout=10000)
+
+            expect(page.locator('[data-testid="document-registry-page"]')).to_be_visible(timeout=10000)
+            table = page.locator('[data-testid="registry-table"]')
+            expect(table).to_be_visible(timeout=10000)
+            expect(table).to_contain_text("3BR25AI066")
+            expect(table).to_contain_text("aadhaar_066.pdf")
+            expect(table).to_contain_text("Registry Test Aadhaar")
+
+            # Filter by Photos -> hides Aadhaar row
+            page.locator('[data-testid="registry-filter-photos"]').click()
+            expect(table).not_to_contain_text("Registry Test Aadhaar", timeout=5000)
+
+            # Back to All -> row reappears
+            page.locator('[data-testid="registry-filter-all"]').click()
+            expect(table).to_contain_text("Registry Test Aadhaar", timeout=5000)
+        finally:
+            context.close()
+            browser.close()
+
+
+def test_quick_present_absent_entry_in_attendance(live_server):
+    base_url, _, _ = live_server
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = _new_context(browser, {"width": 1280, "height": 900})
+        page = context.new_page()
+
+        try:
+            _login_via_ui(page, base_url, "hod@college.edu", "admin123")
+            page.wait_for_url("**/dashboard", timeout=10000)
+
+            page.get_by_role("link", name="Attendance", exact=True).click()
+            page.wait_for_url("**/attendance", timeout=10000)
+
+            card = page.locator('[data-testid="quick-present-absent-card"]')
+            expect(card).to_be_visible(timeout=10000)
+
+            # Test error detection for unknown & conflicting USNs
+            page.locator('[data-testid="quick-present-input"]').fill("001, 999")
+            page.locator('[data-testid="quick-absent-input"]').fill("1XX23CS001")
+            page.locator('[data-testid="quick-check-btn"]').click()
+
+            summary = page.locator('[data-testid="quick-check-summary"]')
+            expect(summary).to_be_visible(timeout=5000)
+            expect(summary).to_contain_text("999")
+            expect(summary).to_contain_text("1XX23CS001")
+
+            # Test valid last-3-digit + full-USN entry and upload
+            page.locator('[data-testid="quick-present-input"]').fill("001")
+            page.locator('[data-testid="quick-absent-input"]').fill("1XX23CS002")
+            page.locator('[data-testid="quick-check-btn"]').click()
+            expect(summary).to_contain_text("All USNs verified cleanly", timeout=5000)
+
+            page.locator('[data-testid="quick-upload-btn"]').click()
+            expect(page.locator('[role="status"]')).to_contain_text("Uploaded 1 Present and 1 Absent", timeout=10000)
+        finally:
+            context.close()
+            browser.close()
+
+

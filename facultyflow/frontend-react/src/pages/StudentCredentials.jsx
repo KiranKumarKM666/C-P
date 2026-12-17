@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, downloadBlob, getUser } from "../api";
 import { Toast } from "../components/Toast";
 
@@ -110,6 +111,8 @@ function formatTimestamp(iso) {
 export default function StudentCredentials() {
   const user = getUser();
   const authorized = isCredentialAuthorized(user);
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [folders, setFolders] = useState([]);
   const [prefix, setPrefix] = useState("3BR25AI");
@@ -186,6 +189,14 @@ export default function StudentCredentials() {
     },
     [authorized]
   );
+
+  useEffect(() => {
+    if (!authorized) return;
+    const paramUsn = searchParams.get("usn");
+    if (paramUsn && paramUsn !== activeUsn) {
+      openFolder(paramUsn);
+    }
+  }, [authorized, searchParams, activeUsn, openFolder]);
 
   const refreshActiveAndFolders = useCallback(
     async (usn) => {
@@ -406,6 +417,13 @@ export default function StudentCredentials() {
           <span className="pill pill-amber font-mono">
             {summary.withPhotos}/{summary.totalFolders || 72} Photos
           </span>
+          <button
+            type="button"
+            onClick={() => navigate("/document-registry")}
+            className="btn-outline !min-h-[30px] !py-1 !px-3 !text-xs"
+          >
+            Document Registry →
+          </button>
         </div>
       </div>
 
@@ -432,6 +450,10 @@ export default function StudentCredentials() {
                 onClick={() => {
                   setActiveUsn(null);
                   setFolderDetail(null);
+                  if (searchParams.has("usn")) {
+                    searchParams.delete("usn");
+                    setSearchParams(searchParams, { replace: true });
+                  }
                 }}
                 className="btn-outline !min-h-[34px] !py-1 !px-3.5 !text-xs"
               >

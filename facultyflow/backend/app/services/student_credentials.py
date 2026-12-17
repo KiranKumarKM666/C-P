@@ -32,6 +32,8 @@ from ..schemas import (
     CredentialFolderListOut,
     CredentialFolderSummaryOut,
     CredentialItemOut,
+    CredentialRegistryOut,
+    CredentialRegistryRecordOut,
     CredentialSectionsOut,
     CredentialStoragePathsOut,
 )
@@ -564,6 +566,87 @@ def list_folders(
         range_end=RANGE_END_STR,
         total_folders=len(folders_out),
         folders=folders_out,
+    )
+
+
+def list_credential_records(
+    db: Session,
+    search: str | None = None,
+    category: str | None = None,
+    usn: str | None = None,
+) -> CredentialRegistryOut:
+    """Return a searchable registry of all stored student credential metadata."""
+    cat_filter = validate_category(category) if category is not None and category.strip() else None
+    usn_filter = normalize_usn(usn)[0] if usn is not None and usn.strip() else None
+    search_q = search.strip().lower() if search and search.strip() else None
+
+    query = db.query(StudentCredential).order_by(
+        StudentCredential.uploaded_at.desc(),
+        StudentCredential.credential_id.desc(),
+    )
+    if cat_filter is not None:
+        query = query.filter(StudentCredential.category == cat_filter)
+    if usn_filter is not None:
+        query = query.filter(StudentCredential.usn == usn_filter)
+
+    creds = query.all()
+    student_map = _load_student_map(db)
+
+    records_out: list[CredentialRegistryRecordOut] = []
+    bucket = {"aadhaar": 0, "photos": 0, "documents": 0}
+    total_bytes = 0
+    seen_usns: set[str] = set()
+
+    for cred in creds:
+        raw_u = (cred.usn or "").strip().upper()
+        match = PREFIXED_USN_RE.fullmatch(raw_u)
+        roll_number = match.group(2) if match else raw_u[-3:]
+        st = student_map.get(raw_u)
+        student_id = st.student_id if st else cred.student_id
+        student_name = st.name if st else None
+
+        if search_q is not None:
+            haystack = " ".join(
+                part.lower()
+                for part in (
+                    raw_u,
+                    roll_number,
+                    student_name or "",
+                    cred.original_filename or "",
+                    cred.label or "",
+                    cred.file_type or "",
+                    cred.file_path or "",
+                    cred.uploaded_by_name or "",
+                )
+                if part
+            )
+            if search_q not in haystack:
+                continue
+
+        base_item = _serialize_credential(cred, student_id)
+        records_out.append(
+            CredentialRegistryRecordOut(
+                **base_item.model_dump(),
+                roll_number=roll_number,
+                student_name=student_name,
+            )
+        )
+        if cred.category in bucket:
+            bucket[cred.category] += 1
+        total_bytes += int(cred.file_size or 0)
+        seen_usns.add(raw_u)
+
+    return CredentialRegistryOut(
+        total_records=len(records_out),
+        total_bytes=total_bytes,
+        unique_students=len(seen_usns),
+        counts=CredentialCountsOut(
+            aadhaar=bucket["aadhaar"],
+            photos=bucket["photos"],
+            documents=bucket["documents"],
+            total=len(records_out),
+        ),
+        records=records_out,
     )
 
 

@@ -273,3 +273,16 @@ class CredentialDeleteOut(BaseModel):
     credential_id: int
     usn: str
     category: str
+
+
+class CredentialRegistryRecordOut(CredentialItemOut):
+    roll_number: str
+    student_name: str | None = None
+
+
+class CredentialRegistryOut(BaseModel):
+    total_records: int
+    total_bytes: int
+    unique_students: int
+    counts: CredentialCountsOut
+    records: list[CredentialRegistryRecordOut]

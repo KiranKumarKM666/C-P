@@ -7,6 +7,7 @@ import { CourseProvider } from "./context/CourseContext";
 import AcademicsCare from "./pages/AcademicsCare";
 import Attendance from "./pages/Attendance";
 import Dashboard from "./pages/Dashboard";
+import DocumentRegistry from "./pages/DocumentRegistry";
 import Governance from "./pages/Governance";
 import Login from "./pages/Login";
 import StudentCredentials from "./pages/StudentCredentials";
@@ -140,6 +141,14 @@ export default function App() {
             element={
               <ProtectedLayout allowedRoles={["admin", "hod", "faculty"]}>
                 <StudentCredentials />
+              </ProtectedLayout>
+            }
+          />
+          <Route
+            path="/document-registry"
+            element={
+              <ProtectedLayout allowedRoles={["admin", "hod", "faculty"]}>
+                <DocumentRegistry />
               </ProtectedLayout>
             }
           />
