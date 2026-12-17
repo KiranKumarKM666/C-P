@@ -6,11 +6,14 @@ from dotenv import load_dotenv
 load_dotenv()
 
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
-SECRET_KEY = os.getenv("SECRET_KEY")
-if not SECRET_KEY:
+_raw_secret = os.getenv("SECRET_KEY")
+if not _raw_secret:
     if ENVIRONMENT in ("production", "staging", "railway"):
         raise RuntimeError("SECRET_KEY is required in production")
-    SECRET_KEY = "development-only-secret-change-before-deployment"
+    SECRET_KEY: str = "development-only-secret-change-before-deployment"
+else:
+    SECRET_KEY = _raw_secret
+
 ALGORITHM = "HS256"
 TOKEN_MINUTES = int(os.getenv("TOKEN_MINUTES", "480"))
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./facultyflow.db")
@@ -20,9 +23,29 @@ if DATABASE_URL.startswith("postgres://"):
 if "+psycopg://" in DATABASE_URL:
     DATABASE_URL = DATABASE_URL.replace("+psycopg://", "+psycopg2://", 1)
 
-CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
-PORT = int(os.getenv("PORT", "8000"))
+FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "").strip()
+_raw_cors = os.getenv("CORS_ORIGINS", "").strip()
+if _raw_cors:
+    CORS_ORIGINS = [o.strip() for o in _raw_cors.split(",") if o.strip()]
+elif FRONTEND_ORIGIN:
+    CORS_ORIGINS = [FRONTEND_ORIGIN]
+elif ENVIRONMENT in ("production", "staging", "railway"):
+    CORS_ORIGINS = []
+else:
+    CORS_ORIGINS = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
 
+PORT = int(os.getenv("PORT", "8000"))
+TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes")
+WHATSAPP_ALLOW_INSECURE_DEV = os.getenv("WHATSAPP_ALLOW_INSECURE_DEV", "").strip().lower() in ("1", "true", "yes")
+
+SEED_ADMIN_PASSWORD = os.getenv("SEED_ADMIN_PASSWORD", "").strip()
+SEED_FACULTY_PASSWORD = os.getenv("SEED_FACULTY_PASSWORD", "").strip()
+SEED_STUDENT_PASSWORD = os.getenv("SEED_STUDENT_PASSWORD", "").strip()
 
 AI_PROVIDER = os.getenv("AI_PROVIDER", "mock").lower()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -34,7 +57,7 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
 AI_TIMEOUT = float(os.getenv("AI_TIMEOUT", "20"))
 
 # Configurable rule thresholds (admin/HOD can change via PUT /settings)
-SETTINGS = {
+SETTINGS: dict[str, float] = {
     "critical_below": 75.0,   # attendance below this -> Critical / minimum attendance %
     "advisory_upto": 85.0,    # attendance up to this (inclusive) -> Yellow/Advisory
     "cie_cutoff": 40.0,       # CIE % below this -> low marks

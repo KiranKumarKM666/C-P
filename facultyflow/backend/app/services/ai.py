@@ -227,7 +227,7 @@ def generate_draft(name, course, attendance, cie, issue_type):
         text = _call_provider(prompt)
         if not text:
             raise ValueError("empty response")
-    except Exception as exc:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError) as exc:
         text = template_draft(name, course, attendance, cie, issue_type)
         provider = "template" if str(exc) == "mock" else "template (AI unavailable)"
     return {

@@ -1,20 +1,32 @@
 """CSV/Excel ingestion with per-row validation (never fails silently)."""
+import csv
 import datetime as dt
 import io
+import secrets
+import zipfile
+from typing import Any
 
-import pandas as pd
+import pandas as pd  # type: ignore[import-untyped]
 from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..auth import hash_password
 from ..models import Attendance, Course, Mark, Student, User
+from ..sanitize import sanitize_csv_cell, sanitize_text
 
 STATUS_MAP = {
-    "present": "Present", "p": "Present",
-    "absent": "Absent", "a": "Absent",
-    "late": "Late", "l": "Late",
-    "on duty": "On Duty", "od": "On Duty", "on_duty": "On Duty",
-    "excused": "Excused", "e": "Excused",
+    "present": "Present",
+    "p": "Present",
+    "absent": "Absent",
+    "a": "Absent",
+    "late": "Late",
+    "l": "Late",
+    "on duty": "On Duty",
+    "od": "On Duty",
+    "on_duty": "On Duty",
+    "excused": "Excused",
+    "e": "Excused",
 }
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_UPLOAD_ROWS = 5000
@@ -33,8 +45,18 @@ def read_table(raw: bytes, filename: str) -> pd.DataFrame:
             raise HTTPException(400, "Only .csv and .xlsx files are accepted")
     except HTTPException:
         raise
-    except Exception:
-        raise HTTPException(400, "Could not read the file. Check that it is a valid CSV or Excel file.")
+    except (
+        ValueError,
+        OSError,
+        UnicodeError,
+        KeyError,
+        TypeError,
+        EOFError,
+        zipfile.BadZipFile,
+        pd.errors.EmptyDataError,
+        pd.errors.ParserError,
+    ):
+        raise HTTPException(400, "Could not read the file. Check that it is a valid CSV or Excel file.") from None
     df.columns = [str(c).strip().lower() for c in df.columns]
     df = df.dropna(how="all")
     if len(df) > MAX_UPLOAD_ROWS:
@@ -42,25 +64,30 @@ def read_table(raw: bytes, filename: str) -> pd.DataFrame:
     return df
 
 
-def require_columns(df: pd.DataFrame, needed):
+def require_columns(df: pd.DataFrame, needed: list[str]) -> None:
     missing = [c for c in needed if c not in df.columns]
     if missing:
-        raise HTTPException(400, f"Missing column(s): {', '.join(missing)}. "
-                                 f"Expected: {', '.join(needed)}")
+        raise HTTPException(
+            400,
+            f"Missing column(s): {', '.join(missing)}. Expected: {', '.join(needed)}",
+        )
 
 
-def clean(v) -> str:
-    return "" if pd.isna(v) else str(v).strip()
+def clean(v: Any) -> str:
+    return "" if pd.isna(v) else sanitize_text(str(v))
 
 
-def import_students(db: Session, course: Course, df: pd.DataFrame):
+def import_students(db: Session, course: Course, df: pd.DataFrame) -> dict[str, Any]:
     require_columns(df, ["usn", "name"])
-    existing = {u.upper() for (u,) in db.query(Student.usn).filter(
-        Student.course_id == course.course_id
-    ).all()}
-    seen, errors, created = set(), [], 0
+    existing = {
+        u.upper()
+        for (u,) in db.query(Student.usn).filter(Student.course_id == course.course_id).all()
+    }
+    seen: set[str] = set()
+    errors: list[dict[str, Any]] = []
+    created = 0
     for idx, row in df.iterrows():
-        n = idx + 2  # spreadsheet row number (header is row 1)
+        n = int(idx) + 2
         usn, name = clean(row.get("usn")).upper(), clean(row.get("name"))
         email = clean(row.get("email")) or None
         if not usn or not name:
@@ -73,23 +100,41 @@ def import_students(db: Session, course: Course, df: pd.DataFrame):
             seen.add(usn)
             stu_email = (email or f"{usn.lower()}@student.college.edu").strip().lower()
             db.add(Student(usn=usn, name=name, email=stu_email, course_id=course.course_id))
-            if not db.query(User).filter(User.email == stu_email).first():
-                db.add(User(name=name, email=stu_email, password_hash=hash_password("student123"), role="student"))
+            if not db.query(User).filter(func.lower(User.email) == stu_email).first():
+                temp_pw = secrets.token_urlsafe(12)
+                db.add(User(
+                    name=name,
+                    email=stu_email,
+                    password_hash=hash_password(temp_pw),
+                    role="student",
+                    is_active=True,
+                    token_version=1,
+                ))
             created += 1
     db.commit()
-    return {"imported": created, "updated": 0, "errors": errors}
+    return {
+        "imported": created,
+        "updated": 0,
+        "errors": errors,
+        "activation_mode": "generated_temp_password",
+        "generated_password_set": True,
+    }
 
 
-def import_attendance(db: Session, course: Course, df: pd.DataFrame):
+def import_attendance(db: Session, course: Course, df: pd.DataFrame) -> dict[str, Any]:
     require_columns(df, ["usn", "date", "status"])
     by_usn = {s.usn.upper(): s for s in course.students}
-    existing = {(a.student_id, a.date): a for a in
-                db.query(Attendance).filter(Attendance.course_id == course.course_id)}
-    seen, errors, inserted, updated = set(), [], 0, 0
-    dates_seen = set()
+    existing = {
+        (a.student_id, a.date): a
+        for a in db.query(Attendance).filter(Attendance.course_id == course.course_id)
+    }
+    seen: set[tuple[str, dt.date]] = set()
+    errors: list[dict[str, Any]] = []
+    inserted, updated = 0, 0
+    dates_seen: set[str] = set()
     today = dt.date.today()
     for idx, row in df.iterrows():
-        n = idx + 2
+        n = int(idx) + 2
         usn = clean(row.get("usn")).upper()
         status = STATUS_MAP.get(clean(row.get("status")).lower())
         reason = clean(row.get("reason")) or None
@@ -114,24 +159,30 @@ def import_attendance(db: Session, course: Course, df: pd.DataFrame):
                 rec.reason = reason if status == "Absent" else None
                 updated += 1
             else:
-                db.add(Attendance(student_id=sid, course_id=course.course_id,
-                                  date=d.date(), status=status,
-                                  reason=reason if status == "Absent" else None))
+                db.add(Attendance(
+                    student_id=sid,
+                    course_id=course.course_id,
+                    date=d.date(),
+                    status=status,
+                    reason=reason if status == "Absent" else None,
+                ))
                 inserted += 1
     db.commit()
     return {"imported": inserted, "updated": updated, "errors": errors, "dates": sorted(dates_seen)}
 
 
-def preview_attendance(db: Session, course: Course, df: pd.DataFrame):
+def preview_attendance(db: Session, course: Course, df: pd.DataFrame) -> dict[str, Any]:
     if "roll_no" in df.columns and "usn" not in df.columns:
         df = df.rename(columns={"roll_no": "usn"})
     require_columns(df, ["usn", "date", "status"])
     by_usn = {s.usn.upper(): s for s in course.students}
-    seen, errors, valid_records = set(), [], []
+    seen: set[tuple[str, dt.date, int]] = set()
+    errors: list[dict[str, Any]] = []
+    valid_records: list[dict[str, Any]] = []
     duplicate_count = 0
     today = dt.date.today()
     for idx, row in df.iterrows():
-        n = idx + 2
+        n = int(idx) + 2
         usn = clean(row.get("usn")).upper()
         status = STATUS_MAP.get(clean(row.get("status")).lower())
         reason = clean(row.get("reason")) or None
@@ -177,7 +228,7 @@ def preview_attendance(db: Session, course: Course, df: pd.DataFrame):
     }
 
 
-def preview_marks(db: Session, course: Course, df: pd.DataFrame):
+def preview_marks(db: Session, course: Course, df: pd.DataFrame) -> dict[str, Any]:
     if "roll_no" in df.columns and "usn" not in df.columns:
         df = df.rename(columns={"roll_no": "usn"})
     if "assessment_type" in df.columns and "assessment" not in df.columns:
@@ -186,10 +237,12 @@ def preview_marks(db: Session, course: Course, df: pd.DataFrame):
         df = df.rename(columns={"marks_obtained": "marks"})
     require_columns(df, ["usn", "assessment", "max_marks", "marks"])
     by_usn = {s.usn.upper(): s for s in course.students}
-    seen, errors, valid_records = set(), [], []
+    seen: set[tuple[str, str]] = set()
+    errors: list[dict[str, Any]] = []
+    valid_records: list[dict[str, Any]] = []
     duplicate_count = 0
     for idx, row in df.iterrows():
-        n = idx + 2
+        n = int(idx) + 2
         usn = clean(row.get("usn")).upper()
         assessment = clean(row.get("assessment"))
         raw_max = clean(row.get("max_marks"))
@@ -245,26 +298,32 @@ def preview_marks(db: Session, course: Course, df: pd.DataFrame):
     }
 
 
-def errors_to_csv(errors: list[dict]) -> bytes:
+def errors_to_csv(errors: list[dict[str, Any]]) -> bytes:
     buf = io.StringIO()
-    buf.write("row,usn,error\n")
+    writer = csv.writer(buf)
+    writer.writerow(["row", "usn", "error"])
     for e in errors:
-        r = e.get("row", "")
-        u = str(e.get("usn", "")).replace('"', '""')
-        msg = str(e.get("error", "")).replace('"', '""')
-        buf.write(f'{r},"{u}","{msg}"\n')
+        writer.writerow([
+            sanitize_csv_cell(e.get("row", "")),
+            sanitize_csv_cell(e.get("usn", "")),
+            sanitize_csv_cell(e.get("error", "")),
+        ])
     return buf.getvalue().encode("utf-8")
 
 
-def import_marks(db: Session, course: Course, df: pd.DataFrame):
+def import_marks(db: Session, course: Course, df: pd.DataFrame) -> dict[str, Any]:
     require_columns(df, ["usn", "assessment", "max_marks", "marks"])
     by_usn = {s.usn.upper(): s for s in course.students}
-    existing = {(m.student_id, m.assessment_name): m for m in
-                db.query(Mark).filter(Mark.course_id == course.course_id)}
-    seen, errors, inserted, updated = set(), [], 0, 0
-    dates_seen = set()
+    existing = {
+        (m.student_id, m.assessment_name): m
+        for m in db.query(Mark).filter(Mark.course_id == course.course_id)
+    }
+    seen: set[tuple[str, str]] = set()
+    errors: list[dict[str, Any]] = []
+    inserted, updated = 0, 0
+    dates_seen: set[str] = set()
     for idx, row in df.iterrows():
-        n = idx + 2
+        n = int(idx) + 2
         usn = clean(row.get("usn")).upper()
         assessment = clean(row.get("assessment"))
         raw_max = clean(row.get("max_marks"))
@@ -312,12 +371,15 @@ def import_marks(db: Session, course: Course, df: pd.DataFrame):
             rec.is_absent = is_absent
             updated += 1
         else:
-            db.add(Mark(student_id=sid, course_id=course.course_id,
-                        assessment_name=assessment, max_marks=max_m,
-                        marks_obtained=obtained, is_absent=is_absent))
+            db.add(Mark(
+                student_id=sid,
+                course_id=course.course_id,
+                assessment_name=assessment,
+                max_marks=max_m,
+                marks_obtained=obtained,
+                is_absent=is_absent,
+            ))
             inserted += 1
 
     db.commit()
     return {"imported": inserted, "updated": updated, "errors": errors, "dates": sorted(dates_seen)}
-
-

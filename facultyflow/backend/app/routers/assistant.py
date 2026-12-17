@@ -1,6 +1,9 @@
 """Phase 5: Role-Aware Academic Assistant (Narrow Permission-Checked Tools, Draft-Only Actions)."""
+from typing import Annotated, Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..auth import get_course_for_user, get_current_user
@@ -36,11 +39,11 @@ class AssistantQueryIn(BaseModel):
     voice_initiated: bool = False
 
 
-def tool_get_my_attendance(db: Session, user: User, course_id: int | None = None) -> dict:
-    enrollments = db.query(Student).filter(Student.email == user.email).all()
+def tool_get_my_attendance(db: Session, user: User, course_id: int | None = None) -> dict[str, Any]:
+    enrollments = db.query(Student).filter(func.lower(Student.email) == user.email.lower()).all()
     if course_id:
         enrollments = [s for s in enrollments if s.course_id == course_id]
-    summaries = []
+    summaries: list[dict[str, Any]] = []
     for st in enrollments:
         off = db.query(CourseOffering).filter(CourseOffering.course_id == st.course_id).first()
         if off:
@@ -59,9 +62,12 @@ def tool_get_my_attendance(db: Session, user: User, course_id: int | None = None
     }
 
 
-def tool_get_my_complaints(db: Session, user: User) -> dict:
+def tool_get_my_complaints(db: Session, user: User) -> dict[str, Any]:
     cmps = db.query(Complaint).filter(Complaint.student_user_id == user.user_id).order_by(Complaint.created_at.desc()).all()
-    data = [{"reference_code": c.reference_code, "category": c.category, "status": c.status, "escalated_to": c.escalated_to} for c in cmps]
+    data = [
+        {"reference_code": c.reference_code, "category": c.category, "status": c.status, "escalated_to": c.escalated_to}
+        for c in cmps
+    ]
     return {
         "tool": "get_my_complaints",
         "answer": f"You have {len(data)} private complaint(s) on record.",
@@ -71,7 +77,7 @@ def tool_get_my_complaints(db: Session, user: User) -> dict:
     }
 
 
-def tool_get_course_roster(db: Session, user: User, course_id: int) -> dict:
+def tool_get_course_roster(db: Session, user: User, course_id: int) -> dict[str, Any]:
     if user.role not in ("faculty", "admin"):
         raise HTTPException(403, "Roster lookup requires faculty or HOD role")
     c = get_course_for_user(db, user, course_id)
@@ -85,7 +91,7 @@ def tool_get_course_roster(db: Session, user: User, course_id: int) -> dict:
     }
 
 
-def tool_draft_message(user: User, q: str, matched_rows: list, voice_initiated: bool) -> dict:
+def tool_draft_message(user: User, _q: str, matched_rows: list[dict[str, Any]], voice_initiated: bool) -> dict[str, Any]:
     if user.role not in ("faculty", "admin"):
         raise HTTPException(403, "Only faculty or HOD may draft outbound messages")
     target = matched_rows[0] if matched_rows else {"name": "Selected Student", "usn": "N/A", "attendance_pct": "N/A"}
@@ -111,11 +117,14 @@ def tool_draft_message(user: User, q: str, matched_rows: list, voice_initiated: 
 
 
 @router.post("/assistant/query")
-def query_assistant(body: AssistantQueryIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def query_assistant(
+    body: AssistantQueryIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> dict[str, Any]:
     """Execute narrow, session-scoped assistant tools; prompt text cannot override identity or role."""
     q = body.query.strip().lower()
 
-    # 1. Policy / RAG lookup
     if any(k in q for k in ("rule", "requirement", "eligibility", "policy", "handbook", "guideline")):
         hits = [kb for kb in KNOWLEDGE_BASE if kb["topic"] in q or "rule" in q or "policy" in q or "eligibility" in q] or KNOWLEDGE_BASE
         return {
@@ -125,20 +134,17 @@ def query_assistant(body: AssistantQueryIn, db: Session = Depends(get_db), user:
             "action_type": "rag_policy",
         }
 
-    # 2. Student strictly scoped to authenticated identity (user.email / user.user_id)
     if user.role == "student":
         if "complaint" in q:
             return tool_get_my_complaints(db, user)
-        if "roster" in q or ("all student" in q) or ("draft" in q and "message" in q):
+        if "roster" in q or "all student" in q or ("draft" in q and "message" in q):
             raise HTTPException(403, "Students can only query their own attendance, marks, and complaints")
-        # Check if student asked for another USN not belonging to them
-        other_usn = db.query(Student).filter(Student.email != user.email).all()
+        other_usn = db.query(Student).filter(func.lower(Student.email) != user.email.lower()).all()
         for os_row in other_usn:
             if os_row.usn.lower() in q:
                 raise HTTPException(403, "Cross-student access denied: you may only query your own records")
         return tool_get_my_attendance(db, user, body.course_id)
 
-    # 3. Faculty / HOD scoped to authorized courses
     courses = (
         [get_course_for_user(db, user, body.course_id)]
         if body.course_id
@@ -180,7 +186,16 @@ def query_assistant(body: AssistantQueryIn, db: Session = Depends(get_db), user:
         flagged = [r for r in all_rows if r["attendance_pct"] is not None and r["attendance_pct"] < SETTINGS["critical_below"]]
         return {
             "answer": f"Found {len(flagged)} student(s) below {SETTINGS['critical_below']:g}% attendance.",
-            "data": [{"usn": r["usn"], "name": r["name"], "course": r["course_code"], "attendance_pct": r["attendance_pct"], "risk_level": r["risk_level"]} for r in flagged],
+            "data": [
+                {
+                    "usn": r["usn"],
+                    "name": r["name"],
+                    "course": r["course_code"],
+                    "attendance_pct": r["attendance_pct"],
+                    "risk_level": r["risk_level"],
+                }
+                for r in flagged
+            ],
             "sources": ["Live Database: attendance & students"],
             "action_type": "attendance_deficit",
         }
@@ -189,7 +204,16 @@ def query_assistant(body: AssistantQueryIn, db: Session = Depends(get_db), user:
         flagged = [r for r in all_rows if r["cie_pct"] is not None and r["cie_pct"] < SETTINGS["cie_cutoff"]]
         return {
             "answer": f"Found {len(flagged)} student(s) below {SETTINGS['cie_cutoff']:g}% CIE.",
-            "data": [{"usn": r["usn"], "name": r["name"], "course": r["course_code"], "cie_pct": r["cie_pct"], "class_avg_cie": r["class_avg_cie"]} for r in flagged],
+            "data": [
+                {
+                    "usn": r["usn"],
+                    "name": r["name"],
+                    "course": r["course_code"],
+                    "cie_pct": r["cie_pct"],
+                    "class_avg_cie": r["class_avg_cie"],
+                }
+                for r in flagged
+            ],
             "sources": ["Live Database: marks & students"],
             "action_type": "low_cie",
         }
@@ -198,13 +222,22 @@ def query_assistant(body: AssistantQueryIn, db: Session = Depends(get_db), user:
         flagged = [r for r in all_rows if r["risk_level"] in ("Red", "Orange")]
         return {
             "answer": f"Found {len(flagged)} high/moderate risk student(s).",
-            "data": [{"usn": r["usn"], "name": r["name"], "course": r["course_code"], "risk_level": r["risk_level"], "reasons": r["reasons"]} for r in flagged],
+            "data": [
+                {
+                    "usn": r["usn"],
+                    "name": r["name"],
+                    "course": r["course_code"],
+                    "risk_level": r["risk_level"],
+                    "reasons": r["reasons"],
+                }
+                for r in flagged
+            ],
             "sources": ["Live Risk Engine"],
             "action_type": "risk_summary",
         }
 
-    att_vals = [r["attendance_pct"] for r in all_rows if r["attendance_pct"] is not None]
-    cie_vals = [r["cie_pct"] for r in all_rows if r["cie_pct"] is not None]
+    att_vals = [float(r["attendance_pct"]) for r in all_rows if r["attendance_pct"] is not None]
+    cie_vals = [float(r["cie_pct"]) for r in all_rows if r["cie_pct"] is not None]
     avg_att = round(sum(att_vals) / len(att_vals), 1) if att_vals else 0.0
     avg_cie = round(sum(cie_vals) / len(cie_vals), 1) if cie_vals else 0.0
     return {

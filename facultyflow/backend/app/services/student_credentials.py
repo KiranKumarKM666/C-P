@@ -9,6 +9,7 @@ import zipfile
 import zlib
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal, cast
 
 from fastapi import HTTPException, UploadFile
 from PIL import Image, UnidentifiedImageError
@@ -443,7 +444,7 @@ def _serialize_credential(cred: StudentCredential, dynamic_student_id: int | Non
         credential_id=cid,
         usn=cred.usn,
         student_id=dynamic_student_id,
-        category=cred.category,
+        category=cast(Literal["aadhaar", "photos", "documents"], cred.category),
         original_filename=cred.original_filename,
         stored_filename=cred.stored_filename,
         file_path=cred.file_path,
@@ -1115,6 +1116,7 @@ def list_students_with_photos(
         enrolled_usns = set(dedup.keys())
         cred_rows = (
             db.query(StudentCredential)
+            .filter(func.upper(StudentCredential.usn).in_(enrolled_usns))
             .order_by(StudentCredential.uploaded_at.desc(), StudentCredential.credential_id.desc())
             .all()
         )

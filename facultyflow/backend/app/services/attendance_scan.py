@@ -1,12 +1,11 @@
 """Attendance file scanning, parsing, USN verification, and atomic DB sync."""
 import csv
-import datetime as dt
 import io
 import re
-from typing import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 
 from fastapi import HTTPException
-from openpyxl import load_workbook
+from openpyxl import load_workbook  # type: ignore[import-untyped]
 from sqlalchemy.orm import Session
 
 from ..models import Attendance, AttendanceAuditLog, Student, User
@@ -114,7 +113,7 @@ def _parse_sectioned_lines(
                         present_entries.append((tok, mapped, loc, None))
                 continue
 
-        # Check inline pairs like "005 P / 006 OD" or "1XX23CS001 Present"
+        # Check inline pairs like "005 P / 006 OD" or "3BR25AI001 Present"
         slash_parts = [p.strip() for p in line.split("/") if p.strip()]
         if slash_parts and all(INLINE_PAIR_RE.match(p) for p in slash_parts):
             for part in slash_parts:
@@ -145,7 +144,7 @@ def _parse_tabular_rows(
     if not rows:
         raise HTTPException(400, "Spreadsheet contains no non-empty rows")
 
-    first_loc, first_cells = rows[0]
+    _first_loc, first_cells = rows[0]
     cols = [c.strip().lower() for c in first_cells]
     col_set = set(cols)
 
@@ -272,14 +271,14 @@ def _resolve_token_against_roster(tok: str, roster: list[Student], by_usn_upper:
 def verify_attendance_entries(
     course_id: int,
     roster: Iterable[Student],
-    present_entries: list[tuple[str, str, str, str | None]],
-    absent_entries: list[tuple[str, str, str, str | None]],
-    resolutions: dict[str, int] | None = None,
-    status_overrides: dict[str, str] | None = None,
+    present_entries: Sequence[tuple[str, str, str, str | None]],
+    absent_entries: Sequence[tuple[str, str, str, str | None]],
+    resolutions: Mapping[str, int] | None = None,
+    status_overrides: Mapping[str, str] | None = None,
     *,
     strict_resolutions: bool = False,
 ) -> AttendanceVerifyOut:
-    roster_list = sorted(list(roster), key=lambda s: ((s.usn or "").upper(), s.student_id))
+    roster_list = sorted(roster, key=lambda s: ((s.usn or "").upper(), s.student_id))
     by_usn_upper = {(s.usn or "").strip().upper(): s for s in roster_list if s.usn}
     by_sid = {s.student_id: s for s in roster_list}
 
@@ -290,12 +289,12 @@ def verify_attendance_entries(
 
     norm_overrides: dict[str, str] = {}
     if status_overrides:
-        for k, v in status_overrides.items():
-            norm_overrides[str(k).strip().upper()] = v
+        for k, v_str in status_overrides.items():
+            norm_overrides[str(k).strip().upper()] = v_str
 
     if strict_resolutions and norm_resolutions:
         ambiguous_candidates_map: dict[str, set[int]] = {}
-        for raw_tok, _, _, _ in present_entries + absent_entries:
+        for raw_tok, _, _, _ in (*present_entries, *absent_entries):
             tok = raw_tok.strip().upper()
             if not tok:
                 continue
@@ -320,7 +319,7 @@ def verify_attendance_entries(
     conflicts: list[AttendanceScanConflictItem] = []
 
     def _process_bucket(
-        entries: list[tuple[str, str, str, str | None]],
+        entries: Sequence[tuple[str, str, str, str | None]],
         bucket_label: str,
     ) -> tuple[list[str], list[AttendanceScanMatchedItem], set[str], dict[int, AttendanceScanMatchedItem]]:
         bucket_tokens: list[str] = []
@@ -589,8 +588,8 @@ def verify_token_lists(
     roster: Iterable[Student],
     present_tokens: list[str],
     absent_tokens: list[str],
-    resolutions: dict[str, int] | None = None,
-    status_overrides: dict[str, str] | None = None,
+    resolutions: Mapping[str, int] | None = None,
+    status_overrides: Mapping[str, str] | None = None,
 ) -> AttendanceVerifyOut:
     roster_list = list(roster)
     if not roster_list:

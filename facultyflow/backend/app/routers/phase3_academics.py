@@ -1,21 +1,29 @@
 """Phase 3: Assessments, Marks Import Preview/Commit (blank != 0), Student Summaries & Private Course Resources."""
 import json
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user, require_role
 from ..database import get_db
 from ..models import (
-    Assessment, Course, CourseOffering, CourseResource, Mark, MarkRecord, MarksImport,
-    Student, User,
+    Assessment,
+    CourseOffering,
+    CourseResource,
+    Mark,
+    MarkRecord,
+    MarksImport,
+    Student,
+    User,
 )
+from ..sanitize import sanitize_text
 from ..services import import_pipeline, policy_calc
 from .phase1_academic import write_audit
 from .phase2_schedule import _authorize_offering_actor, _ensure_tz
@@ -38,45 +46,79 @@ class AssessmentIn(BaseModel):
 
 class MarksCommitIn(BaseModel):
     idempotency_key: str = Field(min_length=6)
-    resolutions: Dict[str, int] = Field(default_factory=dict)
+    resolutions: dict[str, int] = Field(default_factory=dict)
 
 
 @router.get("/assessments")
-def list_assessments(offering_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def list_assessments(
+    offering_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> list[dict[str, Any]]:
     off = db.get(CourseOffering, offering_id)
     if not off:
         raise HTTPException(404, "Offering not found")
     if user.role == "student":
-        st = db.query(Student).filter(Student.course_id == off.course_id, Student.email == user.email).first()
+        st = db.query(Student).filter(
+            Student.course_id == off.course_id,
+            func.lower(Student.email) == user.email.lower(),
+        ).first()
         if not st:
             raise HTTPException(403, "Forbidden: not enrolled in this offering")
-        rows = db.query(Assessment).filter(Assessment.offering_id == offering_id, Assessment.is_published == True).order_by(Assessment.date.asc()).all()
+        rows = db.query(Assessment).filter(
+            Assessment.offering_id == offering_id,
+            Assessment.is_published.is_(True),
+        ).order_by(Assessment.date.asc()).all()
     else:
-        _authorize_offering_actor(db, user, off, datetime.now(timezone.utc).date())
-        rows = db.query(Assessment).filter(Assessment.offering_id == offering_id).order_by(Assessment.date.asc()).all()
-    return [{
-        "assessment_id": a.assessment_id, "offering_id": a.offering_id, "title": a.title,
-        "date": a.date.isoformat(), "assessment_type": a.assessment_type,
-        "max_marks": a.max_marks, "weight": a.weight, "is_published": bool(a.is_published),
-    } for a in rows]
+        _authorize_offering_actor(db, user, off, datetime.now(UTC).date())
+        rows = db.query(Assessment).filter(
+            Assessment.offering_id == offering_id
+        ).order_by(Assessment.date.asc()).all()
+    return [
+        {
+            "assessment_id": a.assessment_id,
+            "offering_id": a.offering_id,
+            "title": a.title,
+            "date": a.date.isoformat(),
+            "assessment_type": a.assessment_type,
+            "max_marks": a.max_marks,
+            "weight": a.weight,
+            "is_published": bool(a.is_published),
+        }
+        for a in rows
+    ]
 
 
 @router.post("/assessments", status_code=201)
-def create_assessment(body: AssessmentIn, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+def create_assessment(
+    body: AssessmentIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     off = db.get(CourseOffering, body.offering_id)
     if not off:
         raise HTTPException(404, "Offering not found")
     _authorize_offering_actor(db, user, off, body.date)
+    clean_title = sanitize_text(body.title, max_len=80)
     a = Assessment(
-        offering_id=body.offering_id, title=body.title.strip(), date=body.date,
-        assessment_type=body.assessment_type, max_marks=body.max_marks, weight=body.weight,
+        offering_id=body.offering_id,
+        title=clean_title,
+        date=body.date,
+        assessment_type=body.assessment_type,
+        max_marks=body.max_marks,
+        weight=body.weight,
         is_published=False,
     )
     db.add(a)
     db.flush()
     write_audit(db, user, "assessment.create", "Assessment", a.assessment_id, None, f"{a.title} max={a.max_marks}")
     db.commit()
-    return {"assessment_id": a.assessment_id, "title": a.title, "max_marks": a.max_marks, "is_published": a.is_published}
+    return {
+        "assessment_id": a.assessment_id,
+        "title": a.title,
+        "max_marks": a.max_marks,
+        "is_published": a.is_published,
+    }
 
 
 def _sync_published_assessment_to_matrix(db: Session, off: CourseOffering, assessment: Assessment) -> None:
@@ -111,11 +153,17 @@ def _sync_published_assessment_to_matrix(db: Session, off: CourseOffering, asses
 
 
 @router.post("/assessments/{assessment_id}/publish")
-def publish_assessment(assessment_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+def publish_assessment(
+    assessment_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     a = db.get(Assessment, assessment_id)
     if not a:
         raise HTTPException(404, "Assessment not found")
     off = db.get(CourseOffering, a.offering_id)
+    if not off:
+        raise HTTPException(404, "Offering not found")
     _authorize_offering_actor(db, user, off, a.date)
     old = a.is_published
     a.is_published = True
@@ -128,15 +176,17 @@ def publish_assessment(assessment_id: int, db: Session = Depends(get_db), user: 
 @router.post("/assessments/{assessment_id}/marks-imports/preview")
 async def preview_marks_import(
     assessment_id: int,
-    file: Optional[UploadFile] = File(default=None),
-    raw_text: Optional[str] = Form(default=None),
-    db: Session = Depends(get_db),
-    user: User = Depends(require_role(*STAFF)),
-):
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+    file: Annotated[UploadFile | None, File()] = None,
+    raw_text: Annotated[str | None, Form()] = None,
+) -> dict[str, Any]:
     a = db.get(Assessment, assessment_id)
     if not a:
         raise HTTPException(404, "Assessment not found")
     off = db.get(CourseOffering, a.offering_id)
+    if not off:
+        raise HTTPException(404, "Offering not found")
     _authorize_offering_actor(db, user, off, a.date)
     roster = db.query(Student).filter(Student.course_id == off.course_id).order_by(Student.usn).all()
     if not roster:
@@ -154,13 +204,17 @@ async def preview_marks_import(
     try:
         parsed = import_pipeline.parse_marks_source(raw, fname, a.max_marks, roster, override_text=raw_text)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from None
 
     preview_id = str(uuid.uuid4())
     imp = MarksImport(
-        preview_id=preview_id, assessment_id=assessment_id, actor_id=user.user_id,
-        file_hash=parsed["file_hash"], payload_json=json.dumps(parsed),
-        can_commit=parsed["can_commit"], expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+        preview_id=preview_id,
+        assessment_id=assessment_id,
+        actor_id=user.user_id,
+        file_hash=str(parsed["file_hash"]),
+        payload_json=json.dumps(parsed),
+        can_commit=bool(parsed["can_commit"]),
+        expires_at=datetime.now(UTC) + timedelta(minutes=30),
     )
     db.add(imp)
     db.commit()
@@ -168,18 +222,27 @@ async def preview_marks_import(
 
 
 @router.post("/marks-imports/{preview_id}/commit")
-def commit_marks_import(preview_id: str, body: MarksCommitIn, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+def commit_marks_import(
+    preview_id: str,
+    body: MarksCommitIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     imp = db.get(MarksImport, preview_id)
     if not imp:
         raise HTTPException(404, "Preview not found")
     existing = db.query(MarksImport).filter(MarksImport.idempotency_key == body.idempotency_key).first()
     if existing and existing.committed_at is not None:
         return {"status": "already_committed", "preview_id": existing.preview_id}
-    if _ensure_tz(imp.expires_at) < datetime.now(timezone.utc):
+    if _ensure_tz(imp.expires_at) < datetime.now(UTC):
         raise HTTPException(410, "Marks preview expired")
 
     a = db.get(Assessment, imp.assessment_id)
+    if not a:
+        raise HTTPException(404, "Assessment not found")
     off = db.get(CourseOffering, a.offering_id)
+    if not off:
+        raise HTTPException(404, "Offering not found")
     _authorize_offering_actor(db, user, off, a.date)
     payload = json.loads(imp.payload_json)
     if payload.get("errors") or payload.get("duplicates"):
@@ -195,8 +258,12 @@ def commit_marks_import(preview_id: str, body: MarksCommitIn, db: Session = Depe
         if chosen_sid and chosen_sid in cand_ids:
             chosen = next(c for c in amb["candidates"] if c["student_id"] == chosen_sid)
             resolved_rows.append({
-                "token": tok, "student_id": chosen["student_id"], "usn": chosen["usn"],
-                "name": chosen["name"], "status": amb["proposed_status"], "score": amb.get("score"),
+                "token": tok,
+                "student_id": chosen["student_id"],
+                "usn": chosen["usn"],
+                "name": chosen["name"],
+                "status": amb["proposed_status"],
+                "score": amb.get("score"),
             })
         else:
             unresolved.append(tok)
@@ -219,8 +286,10 @@ def commit_marks_import(preview_id: str, body: MarksCommitIn, db: Session = Depe
             rec.status = r["status"]
         else:
             db.add(MarkRecord(
-                assessment_id=a.assessment_id, student_id=r["student_id"],
-                score=r["score"], status=r["status"],
+                assessment_id=a.assessment_id,
+                student_id=r["student_id"],
+                score=r["score"],
+                status=r["status"],
             ))
         committed += 1
 
@@ -229,15 +298,18 @@ def commit_marks_import(preview_id: str, body: MarksCommitIn, db: Session = Depe
         _sync_published_assessment_to_matrix(db, off, a)
 
     imp.idempotency_key = body.idempotency_key
-    imp.committed_at = datetime.now(timezone.utc)
+    imp.committed_at = datetime.now(UTC)
     write_audit(db, user, "marks_import.commit", "Assessment", a.assessment_id, None, f"rows={committed}")
     db.commit()
     return {"assessment_id": a.assessment_id, "committed_count": committed, "is_published": a.is_published}
 
 
 @router.get("/me/courses")
-def my_courses_summary(db: Session = Depends(get_db), user: User = Depends(require_role("student"))):
-    enrollments = db.query(Student).filter(Student.email == user.email).all()
+def my_courses_summary(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("student"))],
+) -> dict[str, Any]:
+    enrollments = db.query(Student).filter(func.lower(Student.email) == user.email.lower()).all()
     items = []
     for st in enrollments:
         off = db.query(CourseOffering).filter(CourseOffering.course_id == st.course_id).first()
@@ -247,8 +319,16 @@ def my_courses_summary(db: Session = Depends(get_db), user: User = Depends(requi
 
 
 @router.get("/me/courses/{course_id}/summary")
-def my_course_summary(course_id: int, remaining_sessions: int = 30, db: Session = Depends(get_db), user: User = Depends(require_role("student"))):
-    st = db.query(Student).filter(Student.course_id == course_id, Student.email == user.email).first()
+def my_course_summary(
+    course_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("student"))],
+    remaining_sessions: int = 30,
+) -> dict[str, Any]:
+    st = db.query(Student).filter(
+        Student.course_id == course_id,
+        func.lower(Student.email) == user.email.lower(),
+    ).first()
     if not st:
         raise HTTPException(403, "You are not enrolled in this course")
     off = db.query(CourseOffering).filter(CourseOffering.course_id == course_id).first()
@@ -259,21 +339,21 @@ def my_course_summary(course_id: int, remaining_sessions: int = 30, db: Session 
 
 @router.post("/resources", status_code=201)
 async def upload_resource(
-    offering_id: int = Form(...),
-    semester: int = Form(...),
-    subject_code: str = Form(...),
-    resource_type: str = Form(...),
-    title: str = Form(...),
-    exam_year: Optional[int] = Form(None),
-    version: str = Form("v1"),
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-    user: User = Depends(require_role(*STAFF)),
-):
+    offering_id: Annotated[int, Form(...)],
+    semester: Annotated[int, Form(...)],
+    subject_code: Annotated[str, Form(...)],
+    resource_type: Annotated[str, Form(...)],
+    title: Annotated[str, Form(...)],
+    file: Annotated[UploadFile, File(...)],
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+    exam_year: Annotated[int | None, Form()] = None,
+    version: Annotated[str, Form()] = "v1",
+) -> dict[str, Any]:
     off = db.get(CourseOffering, offering_id)
     if not off:
         raise HTTPException(404, "Offering not found")
-    _authorize_offering_actor(db, user, off, datetime.now(timezone.utc).date())
+    _authorize_offering_actor(db, user, off, datetime.now(UTC).date())
     if resource_type not in ("notes", "slides", "question_paper", "syllabus"):
         raise HTTPException(400, "Invalid resource_type")
     if resource_type == "question_paper" and not exam_year:
@@ -291,36 +371,59 @@ async def upload_resource(
     dest = PRIVATE_RES_DIR / server_name
     dest.write_bytes(raw)
 
+    clean_title = sanitize_text(title, max_len=160)
+    clean_code = sanitize_text(subject_code, max_len=30).upper()
     res = CourseResource(
-        offering_id=offering_id, semester=semester, subject_code=subject_code.strip().upper(),
-        exam_year=exam_year, resource_type=resource_type, title=title.strip(),
-        file_path=server_name, version=version, is_published=True, uploaded_by_id=user.user_id,
+        offering_id=offering_id,
+        semester=semester,
+        subject_code=clean_code,
+        exam_year=exam_year,
+        resource_type=resource_type,
+        title=clean_title,
+        file_path=server_name,
+        version=sanitize_text(version, max_len=20) or "v1",
+        is_published=True,
+        uploaded_by_id=user.user_id,
     )
     db.add(res)
     db.flush()
-    write_audit(db, user, "resource.upload", "CourseResource", res.resource_id, None, f"{subject_code}:{resource_type}:{title}")
+    write_audit(db, user, "resource.upload", "CourseResource", res.resource_id, None, f"{clean_code}:{resource_type}:{clean_title}")
     db.commit()
-    return {"resource_id": res.resource_id, "title": res.title, "resource_type": res.resource_type, "exam_year": res.exam_year}
+    return {
+        "resource_id": res.resource_id,
+        "title": res.title,
+        "resource_type": res.resource_type,
+        "exam_year": res.exam_year,
+    }
 
 
 @router.get("/resources")
 def list_resources(
-    semester: Optional[int] = None,
-    subject_code: Optional[str] = None,
-    resource_type: Optional[str] = None,
-    exam_year: Optional[int] = None,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    q = db.query(CourseResource).filter(CourseResource.is_published == True)
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+    semester: int | None = None,
+    subject_code: str | None = None,
+    resource_type: str | None = None,
+    exam_year: int | None = None,
+) -> list[dict[str, Any]]:
+    q = db.query(CourseResource).filter(CourseResource.is_published.is_(True))
     if user.role == "student":
-        enrolled_cids = [s.course_id for s in db.query(Student).filter(Student.email == user.email).all()]
-        off_ids = [o.offering_id for o in db.query(CourseOffering).filter(CourseOffering.course_id.in_(enrolled_cids)).all()] if enrolled_cids else []
+        enrolled_cids = [
+            s.course_id
+            for s in db.query(Student).filter(func.lower(Student.email) == user.email.lower()).all()
+        ]
+        off_ids = [
+            o.offering_id
+            for o in db.query(CourseOffering).filter(CourseOffering.course_id.in_(enrolled_cids)).all()
+        ] if enrolled_cids else []
         if not off_ids:
             return []
         q = q.filter(CourseResource.offering_id.in_(off_ids))
     elif user.role == "faculty":
-        off_ids = [o.offering_id for o in db.query(CourseOffering).filter(CourseOffering.faculty_id == user.user_id).all()]
+        off_ids = [
+            o.offering_id
+            for o in db.query(CourseOffering).filter(CourseOffering.faculty_id == user.user_id).all()
+        ]
         q = q.filter(CourseResource.offering_id.in_(off_ids)) if off_ids else q.filter(CourseResource.offering_id == -1)
 
     if semester is not None:
@@ -333,21 +436,38 @@ def list_resources(
         q = q.filter(CourseResource.exam_year == exam_year)
 
     rows = q.order_by(CourseResource.created_at.desc()).all()
-    return [{
-        "resource_id": r.resource_id, "offering_id": r.offering_id, "semester": r.semester,
-        "subject_code": r.subject_code, "exam_year": r.exam_year, "resource_type": r.resource_type,
-        "title": r.title, "version": r.version,
-    } for r in rows]
+    return [
+        {
+            "resource_id": r.resource_id,
+            "offering_id": r.offering_id,
+            "semester": r.semester,
+            "subject_code": r.subject_code,
+            "exam_year": r.exam_year,
+            "resource_type": r.resource_type,
+            "title": r.title,
+            "version": r.version,
+        }
+        for r in rows
+    ]
 
 
 @router.get("/resources/{resource_id}/download")
-def download_resource(resource_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def download_resource(
+    resource_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> FileResponse:
     res = db.get(CourseResource, resource_id)
     if not res:
         raise HTTPException(404, "Resource not found")
     off = db.get(CourseOffering, res.offering_id)
+    if not off:
+        raise HTTPException(404, "Offering not found")
     if user.role == "student":
-        st = db.query(Student).filter(Student.course_id == off.course_id, Student.email == user.email).first()
+        st = db.query(Student).filter(
+            Student.course_id == off.course_id,
+            func.lower(Student.email) == user.email.lower(),
+        ).first()
         if not st:
             raise HTTPException(403, "Forbidden: not enrolled in this offering")
     elif user.role == "faculty" and off.faculty_id != user.user_id:

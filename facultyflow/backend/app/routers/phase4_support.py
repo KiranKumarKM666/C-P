@@ -4,23 +4,49 @@ import hmac
 import os
 import urllib.parse
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..auth import get_course_for_user, get_current_user, require_role
+from ..config import ENVIRONMENT, WHATSAPP_ALLOW_INSECURE_DEV
 from ..database import get_db
 from ..models import (
-    AbsenceExplanation, AttendanceCorrectionRequest, ClassSession, Complaint,
-    ComplaintReply, CorrectionRequest, CourseOffering, DelegatedEditPermission,
-    EnrollmentRequest, GuardianLink, MessageCampaign, MessageDelivery,
-    PasswordResetRequest, ScheduleOverride, Student, User,
+    AbsenceExplanation,
+    AttendanceCorrectionRequest,
+    ClassSession,
+    Complaint,
+    ComplaintReply,
+    CorrectionRequest,
+    CourseOffering,
+    DelegatedEditPermission,
+    EnrollmentRequest,
+    GuardianLink,
+    MessageCampaign,
+    MessageDelivery,
+    PasswordResetRequest,
+    ScheduleOverride,
+    Student,
+    User,
 )
+from ..sanitize import sanitize_text
+from ..seed import TIMEZONE
 from .phase1_academic import write_audit
 from .phase2_schedule import _authorize_offering_actor
 
@@ -40,20 +66,36 @@ class AbsenceReviewIn(BaseModel):
 class ComplaintIn(BaseModel):
     category: str = Field(default="studies")
     severity: str = Field(default="Normal")
-    against_faculty_id: Optional[int] = None
+    against_faculty_id: int | None = None
     escalate_to_principal: bool = False
     description: str = Field(min_length=5)
+
+    @field_validator("description")
+    @classmethod
+    def clean_desc(cls, v: str) -> str:
+        cleaned = sanitize_text(v, max_len=2000)
+        if len(cleaned) < 5:
+            raise ValueError("Description must be at least 5 characters")
+        return cleaned
 
 
 class ComplaintReplyIn(BaseModel):
     body: str = Field(min_length=1)
 
+    @field_validator("body")
+    @classmethod
+    def clean_body(cls, v: str) -> str:
+        cleaned = sanitize_text(v, max_len=2000)
+        if not cleaned:
+            raise ValueError("Reply cannot be empty")
+        return cleaned
+
 
 class GuardianLinkIn(BaseModel):
     student_id: int
-    guardian_name: str = Field(min_length=1)
+    guardian_name: str = Field(min_length=1, max_length=100)
     relationship_type: str = "Parent"
-    phone: str = Field(min_length=8)
+    phone: str = Field(min_length=8, max_length=30)
     verified: bool = True
     opt_in: bool = True
     opt_in_source: str = "signed_intake_form"
@@ -62,18 +104,26 @@ class GuardianLinkIn(BaseModel):
     quiet_hours_start: int = Field(default=21, ge=0, le=23)
     quiet_hours_end: int = Field(default=7, ge=0, le=23)
 
+    @field_validator("guardian_name", "phone")
+    @classmethod
+    def clean_text_fields(cls, v: str) -> str:
+        cleaned = sanitize_text(v, max_len=100)
+        if not cleaned:
+            raise ValueError("Field cannot be empty")
+        return cleaned
+
 
 class MessageDraftIn(BaseModel):
     channel: str = "whatsapp"  # in_app | whatsapp | click_to_chat
     purpose: str = "attendance"  # attendance | marks | resource | general
     template_name: str = "attendance_digest_v1"
-    student_ids: List[int]
+    student_ids: list[int]
     recipient_type: str = "guardian"  # guardian | student
-    message_text: Optional[str] = None
-    force_send_hour: Optional[int] = None
+    message_text: str | None = None
+    force_send_hour: int | None = None
 
 
-def _iso_min(items: list, attr: str = "created_at"):
+def _iso_min(items: list[Any], attr: str = "created_at") -> str | None:
     vals = [getattr(x, attr) for x in items if getattr(x, attr, None) is not None]
     if not vals:
         return None
@@ -97,17 +147,22 @@ def _save_private_file(base_dir: Path, raw: bytes, orig_name: str) -> str:
 
 @router.post("/absence-explanations", status_code=201)
 async def submit_absence_explanation(
-    session_id: int = Form(...),
-    reason: str = Form(...),
-    file: Optional[UploadFile] = File(None),
-    db: Session = Depends(get_db),
-    user: User = Depends(require_role("student")),
-):
+    session_id: Annotated[int, Form(...)],
+    reason: Annotated[str, Form(...)],
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("student"))],
+    file: Annotated[UploadFile | None, File()] = None,
+) -> dict[str, Any]:
     sess = db.get(ClassSession, session_id)
     if not sess:
         raise HTTPException(404, "Session not found")
     off = db.get(CourseOffering, sess.offering_id)
-    st = db.query(Student).filter(Student.course_id == off.course_id, Student.email == user.email).first()
+    if not off:
+        raise HTTPException(404, "Offering not found")
+    st = db.query(Student).filter(
+        Student.course_id == off.course_id,
+        func.lower(Student.email) == user.email.lower(),
+    ).first()
     if not st:
         raise HTTPException(403, "Forbidden: not enrolled in this class session")
 
@@ -115,19 +170,27 @@ async def submit_absence_explanation(
     if file is not None:
         proof_name = _save_private_file(PRIVATE_PROOFS_DIR, await file.read(), file.filename or "proof.pdf")
 
+    clean_reason = sanitize_text(reason, max_len=240)
     exp = AbsenceExplanation(
-        session_id=session_id, student_id=st.student_id, reason=reason.strip(),
-        proof_file_path=proof_name, status="Submitted",
+        session_id=session_id,
+        student_id=st.student_id,
+        reason=clean_reason,
+        proof_file_path=proof_name,
+        status="Submitted",
     )
     db.add(exp)
     db.flush()
-    write_audit(db, user, "absence_explanation.submit", "AbsenceExplanation", exp.explanation_id, None, reason.strip())
+    write_audit(db, user, "absence_explanation.submit", "AbsenceExplanation", exp.explanation_id, None, clean_reason)
     db.commit()
     return {"explanation_id": exp.explanation_id, "status": exp.status, "has_proof": bool(proof_name)}
 
 
 @router.get("/absence-explanations")
-def list_absence_explanations(course_id: Optional[int] = None, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def list_absence_explanations(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+    course_id: int | None = None,
+) -> list[dict[str, Any]]:
     rows = db.query(AbsenceExplanation, ClassSession, CourseOffering, Student).join(
         ClassSession, ClassSession.session_id == AbsenceExplanation.session_id
     ).join(
@@ -141,9 +204,8 @@ def list_absence_explanations(course_id: Optional[int] = None, db: Session = Dep
         if user.role == "student":
             if (st.email or "").lower() != user.email.lower():
                 continue
-        elif user.role == "faculty":
-            if off.faculty_id != user.user_id:
-                continue
+        elif user.role == "faculty" and off.faculty_id != user.user_id:
+            continue
         if course_id is not None and off.course_id != course_id:
             continue
         out.append({
@@ -164,17 +226,21 @@ def list_absence_explanations(course_id: Optional[int] = None, db: Session = Dep
 
 
 @router.get("/absence-explanations/{explanation_id}/proof")
-def download_absence_proof(explanation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def download_absence_proof(
+    explanation_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> FileResponse:
     exp = db.get(AbsenceExplanation, explanation_id)
     if not exp or not exp.proof_file_path:
         raise HTTPException(404, "Proof not found")
     st = db.get(Student, exp.student_id)
-    if user.role == "student" and (not st or st.email.lower() != user.email.lower()):
+    if user.role == "student" and (not st or (st.email or "").lower() != user.email.lower()):
         raise HTTPException(403, "Forbidden")
     if user.role == "faculty":
         sess = db.get(ClassSession, exp.session_id)
-        off = db.get(CourseOffering, sess.offering_id)
-        if off.faculty_id != user.user_id:
+        off = db.get(CourseOffering, sess.offering_id) if sess else None
+        if not off or off.faculty_id != user.user_id:
             raise HTTPException(403, "Forbidden")
     fpath = (PRIVATE_PROOFS_DIR / exp.proof_file_path).resolve()
     if not str(fpath).startswith(str(PRIVATE_PROOFS_DIR.resolve())) or not fpath.is_file():
@@ -183,20 +249,30 @@ def download_absence_proof(explanation_id: int, db: Session = Depends(get_db), u
 
 
 @router.post("/absence-explanations/{explanation_id}/review")
-def review_absence_explanation(explanation_id: int, body: AbsenceReviewIn, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+def review_absence_explanation(
+    explanation_id: int,
+    body: AbsenceReviewIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     exp = db.get(AbsenceExplanation, explanation_id)
     if not exp:
         raise HTTPException(404, "Absence explanation not found")
     sess = db.get(ClassSession, exp.session_id)
+    if not sess:
+        raise HTTPException(404, "Session not found")
     off = db.get(CourseOffering, sess.offering_id)
+    if not off:
+        raise HTTPException(404, "Offering not found")
     _authorize_offering_actor(db, user, off, sess.date, sess.session_id)
     if body.status not in ("Reviewed", "Accepted", "Declined"):
         raise HTTPException(400, "Invalid review status")
     old = exp.status
+    clean_note = sanitize_text(body.note, max_len=240)
     exp.status = body.status
-    exp.reviewer_note = body.note
+    exp.reviewer_note = clean_note
     exp.reviewed_by_id = user.user_id
-    write_audit(db, user, "absence_explanation.review", "AbsenceExplanation", explanation_id, old, body.status, body.note)
+    write_audit(db, user, "absence_explanation.review", "AbsenceExplanation", explanation_id, old, body.status, clean_note)
     db.commit()
     return {"explanation_id": explanation_id, "status": exp.status}
 
@@ -204,7 +280,11 @@ def review_absence_explanation(explanation_id: int, body: AbsenceReviewIn, db: S
 # ─── Private Complaints (Strictly Isolated) ───────────────────────────────────
 
 @router.post("/complaints", status_code=201)
-def file_complaint(body: ComplaintIn, db: Session = Depends(get_db), user: User = Depends(require_role("student"))):
+def file_complaint(
+    body: ComplaintIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("student"))],
+) -> dict[str, Any]:
     ref = f"CMP-{uuid.uuid4().hex[:8].upper()}"
     escalated = "Principal" if body.escalate_to_principal else "HOD"
     cmp = Complaint(
@@ -221,36 +301,42 @@ def file_complaint(body: ComplaintIn, db: Session = Depends(get_db), user: User 
     db.flush()
     write_audit(db, user, "complaint.create", "Complaint", cmp.complaint_id, None, f"{ref}:{escalated}")
     db.commit()
-    return {"complaint_id": cmp.complaint_id, "reference_code": cmp.reference_code, "escalated_to": cmp.escalated_to, "status": cmp.status}
+    return {
+        "complaint_id": cmp.complaint_id,
+        "reference_code": cmp.reference_code,
+        "escalated_to": cmp.escalated_to,
+        "status": cmp.status,
+    }
 
 
 def _can_access_complaint(cmp: Complaint, user: User) -> bool:
     if user.role == "student":
         return cmp.student_user_id == user.user_id
-    # Faculty can NEVER see private student complaints (especially not complaints about themselves)
     if user.role == "faculty":
         return False
-    # HOD (admin) can see HOD-scoped complaints unless specifically escalated above HOD to Principal
     if user.role == "admin":
         if cmp.against_faculty_id == user.user_id:
             return False
-        if cmp.escalated_to == "Principal":
-            return False
-        return True
+        return cmp.escalated_to != "Principal"
     if user.role == "principal":
         return cmp.escalated_to == "Principal"
     return False
 
 
 @router.get("/complaints")
-def list_complaints(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def list_complaints(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> list[dict[str, Any]]:
     if user.role == "faculty":
         raise HTTPException(403, "Complaints are private and restricted to the student and authorized grievance handler")
     rows = db.query(Complaint).order_by(Complaint.created_at.desc()).all()
     visible = [c for c in rows if _can_access_complaint(c, user)]
     out = []
     for c in visible:
-        replies = db.query(ComplaintReply).filter(ComplaintReply.complaint_id == c.complaint_id).order_by(ComplaintReply.created_at.asc()).all()
+        replies = db.query(ComplaintReply).filter(
+            ComplaintReply.complaint_id == c.complaint_id
+        ).order_by(ComplaintReply.created_at.asc()).all()
         out.append({
             "complaint_id": c.complaint_id,
             "reference_code": c.reference_code,
@@ -260,24 +346,36 @@ def list_complaints(db: Session = Depends(get_db), user: User = Depends(get_curr
             "description": c.description,
             "status": c.status,
             "created_at": c.created_at.isoformat() if c.created_at else None,
-            "replies": [{
-                "reply_id": r.reply_id, "sender_role": r.sender_role, "body": r.body,
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-            } for r in replies],
+            "replies": [
+                {
+                    "reply_id": r.reply_id,
+                    "sender_role": r.sender_role,
+                    "body": r.body,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in replies
+            ],
         })
     return out
 
 
 @router.post("/complaints/{complaint_id}/replies", status_code=201)
-def reply_complaint(complaint_id: int, body: ComplaintReplyIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def reply_complaint(
+    complaint_id: int,
+    body: ComplaintReplyIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> dict[str, Any]:
     cmp = db.get(Complaint, complaint_id)
     if not cmp:
         raise HTTPException(404, "Complaint not found")
     if not _can_access_complaint(cmp, user):
         raise HTTPException(403, "Forbidden: you are not an authorized handler for this complaint")
     rep = ComplaintReply(
-        complaint_id=complaint_id, sender_user_id=user.user_id,
-        sender_role=user.role, body=body.body.strip(),
+        complaint_id=complaint_id,
+        sender_user_id=user.user_id,
+        sender_role=user.role,
+        body=body.body.strip(),
     )
     if user.role in ("admin", "principal") and cmp.status == "Open":
         cmp.status = "In Review"
@@ -291,10 +389,15 @@ def reply_complaint(complaint_id: int, body: ComplaintReplyIn, db: Session = Dep
 # ─── HOD 5-Queue Separated Inbox ──────────────────────────────────────────────
 
 @router.get("/hod/inbox")
-def hod_inbox(db: Session = Depends(get_db), user: User = Depends(require_role("admin"))):
+def hod_inbox(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("admin"))],
+) -> dict[str, Any]:
     enroll_reqs = db.query(EnrollmentRequest).filter(EnrollmentRequest.status == "Pending").all()
     pw_resets = db.query(PasswordResetRequest).filter(PasswordResetRequest.status == "Pending").all()
-    att_corrs = db.query(AttendanceCorrectionRequest).filter(AttendanceCorrectionRequest.status.in_(["Submitted", "Under review"])).all()
+    att_corrs = db.query(AttendanceCorrectionRequest).filter(
+        AttendanceCorrectionRequest.status.in_(["Submitted", "Under review"])
+    ).all()
     mark_corrs = db.query(CorrectionRequest).filter(CorrectionRequest.status == "Pending").all()
     hod_complaints = [
         c for c in db.query(Complaint).filter(Complaint.status.in_(["Open", "In Review"])).all()
@@ -315,10 +418,10 @@ def hod_inbox(db: Session = Depends(get_db), user: User = Depends(require_role("
 
     return {
         "queues": {
-            "enrollment_and_account": {"count": len(q1), "oldest_waiting_at": _iso_min(enroll_reqs + pw_resets), "items": q1},
-            "corrections": {"count": len(q2), "oldest_waiting_at": _iso_min(att_corrs + mark_corrs), "items": q2},
+            "enrollment_and_account": {"count": len(q1), "oldest_waiting_at": _iso_min(list(enroll_reqs) + list(pw_resets)), "items": q1},
+            "corrections": {"count": len(q2), "oldest_waiting_at": _iso_min(list(att_corrs) + list(mark_corrs)), "items": q2},
             "complaints": {"count": len(q3), "oldest_waiting_at": _iso_min(hod_complaints), "items": q3},
-            "schedule_and_delegations": {"count": len(q4), "oldest_waiting_at": _iso_min(delegations + overrides), "items": q4},
+            "schedule_and_delegations": {"count": len(q4), "oldest_waiting_at": _iso_min(list(delegations) + list(overrides)), "items": q4},
             "messaging_alerts": {"count": len(q5), "oldest_waiting_at": _iso_min(draft_msgs), "items": q5},
         }
     }
@@ -327,7 +430,11 @@ def hod_inbox(db: Session = Depends(get_db), user: User = Depends(require_role("
 # ─── Guardian Links & Per-Person Messaging ────────────────────────────────────
 
 @router.post("/guardian-links", status_code=201)
-def upsert_guardian_link(body: GuardianLinkIn, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+def upsert_guardian_link(
+    body: GuardianLinkIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     if body.opt_in_source.lower().strip().startswith("live:"):
         raise HTTPException(422, "Register live WhatsApp consent through the admin endpoint")
     st = db.get(Student, body.student_id)
@@ -335,19 +442,33 @@ def upsert_guardian_link(body: GuardianLinkIn, db: Session = Depends(get_db), us
         raise HTTPException(404, "Student not found")
     off = db.query(CourseOffering).filter(CourseOffering.course_id == st.course_id).first()
     if off:
-        _authorize_offering_actor(db, user, off, datetime.now(timezone.utc).date())
+        _authorize_offering_actor(db, user, off, datetime.now(UTC).date())
     else:
         get_course_for_user(db, user, st.course_id)
     g = GuardianLink(
-        student_id=body.student_id, guardian_name=body.guardian_name.strip(),
-        relationship_type=body.relationship_type, phone=body.phone.strip(),
-        verified=body.verified, opt_in=body.opt_in, opt_in_source=body.opt_in_source,
-        digest_mode=body.digest_mode, allow_marks=body.allow_marks,
-        quiet_hours_start=body.quiet_hours_start, quiet_hours_end=body.quiet_hours_end,
+        student_id=body.student_id,
+        guardian_name=body.guardian_name.strip(),
+        relationship_type=body.relationship_type,
+        phone=body.phone.strip(),
+        verified=body.verified,
+        opt_in=body.opt_in,
+        opt_in_source=body.opt_in_source,
+        digest_mode=body.digest_mode,
+        allow_marks=body.allow_marks,
+        quiet_hours_start=body.quiet_hours_start,
+        quiet_hours_end=body.quiet_hours_end,
     )
     db.add(g)
     db.flush()
-    write_audit(db, user, "guardian_link.create", "GuardianLink", g.link_id, None, f"st:{st.usn}:opt_in={g.opt_in}:verified={g.verified}")
+    write_audit(
+        db,
+        user,
+        "guardian_link.create",
+        "GuardianLink",
+        g.link_id,
+        None,
+        f"st:{st.usn}:opt_in={g.opt_in}:verified={g.verified}",
+    )
     db.commit()
     return {"link_id": g.link_id, "student_id": g.student_id, "verified": g.verified, "opt_in": g.opt_in}
 
@@ -361,18 +482,29 @@ def _in_quiet_hours(hour: int, start_h: int, end_h: int) -> bool:
 
 
 @router.post("/messages/drafts", status_code=201)
-def create_message_draft(body: MessageDraftIn, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+def create_message_draft(
+    body: MessageDraftIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     if body.channel not in ("in_app", "whatsapp", "click_to_chat"):
         raise HTTPException(400, "Invalid messaging channel")
 
     camp = MessageCampaign(
-        sender_id=user.user_id, channel=body.channel, purpose=body.purpose,
-        template_name=body.template_name, status="Draft",
+        sender_id=user.user_id,
+        channel=body.channel,
+        purpose=body.purpose,
+        template_name=body.template_name,
+        status="Draft",
     )
     db.add(camp)
     db.flush()
 
-    now_hour = body.force_send_hour if body.force_send_hour is not None else datetime.now().hour
+    now_hour = (
+        body.force_send_hour
+        if body.force_send_hour is not None
+        else datetime.now(ZoneInfo(TIMEZONE)).hour
+    )
     previews = []
     omitted = []
 
@@ -388,7 +520,10 @@ def create_message_draft(body: MessageDraftIn, db: Session = Depends(get_db), us
             continue
 
         if body.recipient_type == "guardian":
-            g = db.query(GuardianLink).filter(GuardianLink.student_id == sid, GuardianLink.revoked_at.is_(None)).order_by(GuardianLink.link_id.desc()).first()
+            g = db.query(GuardianLink).filter(
+                GuardianLink.student_id == sid,
+                GuardianLink.revoked_at.is_(None),
+            ).order_by(GuardianLink.link_id.desc()).first()
             if not g:
                 omitted.append({"student_id": sid, "usn": st.usn, "reason": "No linked guardian record"})
                 continue
@@ -402,7 +537,11 @@ def create_message_draft(body: MessageDraftIn, db: Session = Depends(get_db), us
                 omitted.append({"student_id": sid, "usn": st.usn, "reason": "Marks disclosure disabled for guardian policy"})
                 continue
             if _in_quiet_hours(now_hour, g.quiet_hours_start, g.quiet_hours_end):
-                omitted.append({"student_id": sid, "usn": st.usn, "reason": f"Within guardian quiet hours ({g.quiet_hours_start}:00-{g.quiet_hours_end}:00)"})
+                omitted.append({
+                    "student_id": sid,
+                    "usn": st.usn,
+                    "reason": f"Within guardian quiet hours ({g.quiet_hours_start}:00-{g.quiet_hours_end}:00)",
+                })
                 continue
             rec_label = f"{g.guardian_name} ({g.relationship_type} of {st.usn}) <{g.phone}>"
             phone_digits = "".join(ch for ch in g.phone if ch.isdigit())
@@ -412,16 +551,28 @@ def create_message_draft(body: MessageDraftIn, db: Session = Depends(get_db), us
             phone_digits = ""
             rec_id = st.student_id
 
-        msg_txt = body.message_text or f"Academic update ({body.purpose}) for {st.name} ({st.usn}). Please check the FacultyFlow student portal for details."
+        msg_txt = (
+            sanitize_text(body.message_text, max_len=2000)
+            if body.message_text
+            else f"Academic update ({body.purpose}) for {st.name} ({st.usn}). Please check the FacultyFlow student portal for details."
+        )
         idem = f"cmp-{camp.campaign_id}-{body.recipient_type}-{rec_id}-{uuid.uuid4().hex[:8]}"
         deliv = MessageDelivery(
-            campaign_id=camp.campaign_id, recipient_type=body.recipient_type,
-            recipient_id=rec_id, recipient_label=rec_label, rendered_text=msg_txt,
-            status="queued", idempotency_key=idem,
+            campaign_id=camp.campaign_id,
+            recipient_type=body.recipient_type,
+            recipient_id=rec_id,
+            recipient_label=rec_label,
+            rendered_text=msg_txt,
+            status="queued",
+            idempotency_key=idem,
         )
         db.add(deliv)
         db.flush()
-        click_url = f"https://wa.me/{phone_digits}?text={urllib.parse.quote(msg_txt)}" if (phone_digits and body.channel == "click_to_chat") else None
+        click_url = (
+            f"https://wa.me/{phone_digits}?text={urllib.parse.quote(msg_txt)}"
+            if (phone_digits and body.channel == "click_to_chat")
+            else None
+        )
         previews.append({
             "delivery_id": deliv.delivery_id,
             "student_id": sid,
@@ -445,7 +596,11 @@ def create_message_draft(body: MessageDraftIn, db: Session = Depends(get_db), us
 
 
 @router.post("/messages/drafts/{campaign_id}/approve-send")
-def approve_and_send_campaign(campaign_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+def approve_and_send_campaign(
+    campaign_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     camp = db.get(MessageCampaign, campaign_id)
     if not camp:
         raise HTTPException(404, "Message campaign not found")
@@ -456,25 +611,39 @@ def approve_and_send_campaign(campaign_id: int, db: Session = Depends(get_db), u
     camp.status = "Sent"
     wa_token = os.getenv("WHATSAPP_TOKEN", "").strip()
     wa_phone = os.getenv("WHATSAPP_PHONE_ID", "").strip()
-    mode = "live_cloud_api" if (camp.channel == "whatsapp" and wa_token and wa_phone) else ("click_to_chat" if camp.channel == "click_to_chat" else "simulated_queue")
+    mode = (
+        "live_cloud_api"
+        if (camp.channel == "whatsapp" and wa_token and wa_phone)
+        else ("click_to_chat" if camp.channel == "click_to_chat" else "simulated_queue")
+    )
 
     out = []
     for d in deliveries:
         if d.status in ("sent", "delivered"):
-            out.append({"delivery_id": d.delivery_id, "status": d.status, "idempotency_key": d.idempotency_key, "deduplicated": True})
+            out.append({
+                "delivery_id": d.delivery_id,
+                "status": d.status,
+                "idempotency_key": d.idempotency_key,
+                "deduplicated": True,
+            })
             continue
         if camp.channel == "in_app":
             d.status = "delivered"
             d.provider_message_id = f"inapp-{uuid.uuid4().hex[:10]}"
         elif camp.channel == "click_to_chat":
-            d.status = "unknown"  # Honest tracking: click-to-chat never fakes delivery proof
+            d.status = "unknown"
             d.provider_message_id = None
         else:
-            # WhatsApp Cloud API keeps status as queued until provider accepts ("sent") or webhook confirms ("delivered")
             d.status = "sent" if (wa_token and wa_phone) else "queued"
             d.provider_message_id = f"wamid.sim.{uuid.uuid4().hex[:12]}" if not (wa_token and wa_phone) else None
-        d.updated_at = datetime.now(timezone.utc)
-        out.append({"delivery_id": d.delivery_id, "recipient_label": d.recipient_label, "status": d.status, "provider_message_id": d.provider_message_id, "idempotency_key": d.idempotency_key})
+        d.updated_at = datetime.now(UTC)
+        out.append({
+            "delivery_id": d.delivery_id,
+            "recipient_label": d.recipient_label,
+            "status": d.status,
+            "provider_message_id": d.provider_message_id,
+            "idempotency_key": d.idempotency_key,
+        })
 
     write_audit(db, user, "message_campaign.approve_send", "MessageCampaign", campaign_id, "Draft", mode)
     db.commit()
@@ -482,29 +651,48 @@ def approve_and_send_campaign(campaign_id: int, db: Session = Depends(get_db), u
 
 
 @router.post("/messages/deliveries/{delivery_id}/retry")
-def retry_delivery(delivery_id: int, db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+def retry_delivery(
+    delivery_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     d = db.get(MessageDelivery, delivery_id)
     if not d:
         raise HTTPException(404, "Delivery record not found")
-    # Safe deduplicated retry: never re-send already sent/delivered records
     if d.status in ("sent", "delivered"):
-        return {"delivery_id": d.delivery_id, "status": d.status, "retried": False, "idempotency_key": d.idempotency_key}
+        return {
+            "delivery_id": d.delivery_id,
+            "status": d.status,
+            "retried": False,
+            "idempotency_key": d.idempotency_key,
+        }
     d.status = "sent"
     d.provider_message_id = d.provider_message_id or f"wamid.retry.{uuid.uuid4().hex[:10]}"
-    d.updated_at = datetime.now(timezone.utc)
+    d.updated_at = datetime.now(UTC)
     write_audit(db, user, "message_delivery.retry", "MessageDelivery", delivery_id, "failed/queued", d.status)
     db.commit()
-    return {"delivery_id": d.delivery_id, "status": d.status, "retried": True, "idempotency_key": d.idempotency_key}
+    return {
+        "delivery_id": d.delivery_id,
+        "status": d.status,
+        "retried": True,
+        "idempotency_key": d.idempotency_key,
+    }
 
 
 @router.post("/webhooks/whatsapp")
-async def whatsapp_webhook(request: Request, x_hub_signature_256: Optional[str] = Header(None), db: Session = Depends(get_db)):
+async def whatsapp_webhook(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    x_hub_signature_256: Annotated[str | None, Header()] = None,
+) -> dict[str, int]:
     raw = await request.body()
     app_secret = os.getenv("WHATSAPP_APP_SECRET", "").strip()
     if app_secret:
         expected = "sha256=" + hmac.new(app_secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
         if not x_hub_signature_256 or not hmac.compare_digest(expected, x_hub_signature_256):
             raise HTTPException(403, "Invalid webhook signature")
+    elif ENVIRONMENT in ("production", "staging", "railway") and not WHATSAPP_ALLOW_INSECURE_DEV:
+        raise HTTPException(403, "WhatsApp webhook signature secret is required in production")
 
     payload = await request.json()
     updated = 0
@@ -515,7 +703,7 @@ async def whatsapp_webhook(request: Request, x_hub_signature_256: Optional[str] 
             d = db.query(MessageDelivery).filter(MessageDelivery.provider_message_id == pmid).first()
             if d:
                 d.status = st
-                d.updated_at = datetime.now(timezone.utc)
+                d.updated_at = datetime.now(UTC)
                 updated += 1
     db.commit()
     return {"updated": updated}
