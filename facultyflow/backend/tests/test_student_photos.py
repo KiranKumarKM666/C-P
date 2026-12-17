@@ -55,23 +55,23 @@ def photo_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     with Session(engine) as db:
         admin = User(name="Dr. HOD", email="hod@college.edu", role="admin", password_hash="x")
         hod = User(name="Prof. Explicit HOD", email="explicit_hod@college.edu", role="hod", password_hash="x")
-        faculty = User(name="Prof. Meera", email="meera@college.edu", role="faculty", password_hash="x")
-        student_user = User(name="Asha Rao", email="asha@college.edu", role="student", password_hash="x")
+        faculty = User(name="Dr. B M Vidyavathi", email="vidyavathi@bitm.edu", role="faculty", password_hash="x")
+        student_user = User(name="Aarav Sharma", email="3br25ai001@student.college.edu", role="student", password_hash="x")
         principal = User(name="Dr. Principal", email="principal@college.edu", role="principal", password_hash="x")
         db.add_all([admin, hod, faculty, student_user, principal])
         db.flush()
 
-        c1 = Course(course_name="Artificial Intelligence", course_code="AI301", semester=3, faculty_id=faculty.user_id)
-        c2 = Course(course_name="Database Systems", course_code="CS302", semester=3, faculty_id=faculty.user_id)
+        c1 = Course(course_name="Data Structures and Applications", course_code="1BAI305", semester=3, faculty_id=faculty.user_id)
+        c2 = Course(course_name="Object Oriented Programming with Java", course_code="1BAI303", semester=3, faculty_id=faculty.user_id)
         db.add_all([c1, c2])
         db.flush()
 
-        # 1XX23CS001 enrolled in TWO courses -> must be deduplicated cleanly
-        s1_c1 = Student(usn="1XX23CS001", name="Asha Rao", email="asha@college.edu", course_id=c1.course_id)
-        s1_c2 = Student(usn="1XX23CS001", name="Asha Rao", email="asha@college.edu", course_id=c2.course_id)
-        s2 = Student(usn="1XX23CS002", name="Bharat Kumar", email="bharat@college.edu", course_id=c1.course_id)
-        s3 = Student(usn="3BR25AI066", name="Kiran Kumar", email="kiran066@college.edu", course_id=c1.course_id)
-        s4 = Student(usn="3BR25AI010", name="Zara Ali", email="zara@college.edu", course_id=c2.course_id)
+        # 3BR25AI001 enrolled in TWO courses -> must be deduplicated cleanly
+        s1_c1 = Student(usn="3BR25AI001", name="Aarav Sharma", email="3br25ai001@student.college.edu", course_id=c1.course_id)
+        s1_c2 = Student(usn="3BR25AI001", name="Aarav Sharma", email="3br25ai001@student.college.edu", course_id=c2.course_id)
+        s2 = Student(usn="3BR25AI002", name="Bhavana Rao", email="3br25ai002@student.college.edu", course_id=c1.course_id)
+        s3 = Student(usn="3BR25AI066", name="Kiran Kumar", email="kiran066@student.college.edu", course_id=c1.course_id)
+        s4 = Student(usn="3BR25EC010", name="Zara Ali", email="zara@student.college.edu", course_id=c2.course_id)
         db.add_all([s1_c1, s1_c2, s2, s3, s4])
         db.flush()
 
@@ -134,30 +134,30 @@ def test_list_students_dedup_no_orphans_sorting_search_and_filters(photo_env):
     assert data["sort_by"] == "usn"
     assert data["sort_dir"] == "asc"
     usns = [s["usn"] for s in data["students"]]
-    assert usns == ["1XX23CS001", "1XX23CS002", "3BR25AI010", "3BR25AI066"]
+    assert usns == ["3BR25AI001", "3BR25AI002", "3BR25AI066", "3BR25EC010"]
     assert "3BR25AI099" not in usns
 
     # Multi-course enrollment aggregated onto single deduplicated student entry
-    asha = data["students"][0]
-    assert set(asha["courses"]) == {"AI301", "CS302"}
-    assert asha["has_photo"] is False
-    assert asha["photo_url"] is None
+    aarav = data["students"][0]
+    assert set(aarav["courses"]) == {"1BAI305", "1BAI303"}
+    assert aarav["has_photo"] is False
+    assert aarav["photo_url"] is None
 
     # 2. Sorting by usn desc, name asc, name desc
     r_usn_desc = client.get(f"{API}/students?sort_by=usn&sort_dir=desc", headers=fac)
     assert r_usn_desc.status_code == 200
     assert [s["usn"] for s in r_usn_desc.json()["students"]] == [
+        "3BR25EC010",
         "3BR25AI066",
-        "3BR25AI010",
-        "1XX23CS002",
-        "1XX23CS001",
+        "3BR25AI002",
+        "3BR25AI001",
     ]
 
     r_name_asc = client.get(f"{API}/students?sort_by=name&sort_dir=asc", headers=fac)
     assert r_name_asc.status_code == 200
     assert [s["name"] for s in r_name_asc.json()["students"]] == [
-        "Asha Rao",
-        "Bharat Kumar",
+        "Aarav Sharma",
+        "Bhavana Rao",
         "Kiran Kumar",
         "Zara Ali",
     ]
@@ -167,15 +167,15 @@ def test_list_students_dedup_no_orphans_sorting_search_and_filters(photo_env):
     assert [s["name"] for s in r_name_desc.json()["students"]] == [
         "Zara Ali",
         "Kiran Kumar",
-        "Bharat Kumar",
-        "Asha Rao",
+        "Bhavana Rao",
+        "Aarav Sharma",
     ]
 
-    # 3. Upload a photo for 1XX23CS001 and an Aadhaar PDF for 3BR25AI066
+    # 3. Upload a photo for 3BR25AI001 and an Aadhaar PDF for 3BR25AI066
     up_photo = client.post(
-        f"{API}/students/1XX23CS001/photo",
+        f"{API}/students/3BR25AI001/photo",
         headers=fac,
-        files={"file": ("asha.png", _make_image_bytes("PNG", "teal"), "image/png")},
+        files={"file": ("aarav.png", _make_image_bytes("PNG", "teal"), "image/png")},
     )
     assert up_photo.status_code == 201, up_photo.text
 
@@ -188,35 +188,35 @@ def test_list_students_dedup_no_orphans_sorting_search_and_filters(photo_env):
 
     # 4. Filters: all, with_photo, missing_photo, with_files, missing_aadhaar
     f_with_photo = client.get(f"{API}/students?filter=with_photo", headers=fac).json()
-    assert [s["usn"] for s in f_with_photo["students"]] == ["1XX23CS001"]
+    assert [s["usn"] for s in f_with_photo["students"]] == ["3BR25AI001"]
 
     f_missing_photo = client.get(f"{API}/students?filter=missing_photo", headers=fac).json()
     assert [s["usn"] for s in f_missing_photo["students"]] == [
-        "1XX23CS002",
-        "3BR25AI010",
+        "3BR25AI002",
         "3BR25AI066",
+        "3BR25EC010",
     ]
 
     f_with_files = client.get(f"{API}/students?filter=with_files", headers=fac).json()
-    assert [s["usn"] for s in f_with_files["students"]] == ["1XX23CS001", "3BR25AI066"]
+    assert [s["usn"] for s in f_with_files["students"]] == ["3BR25AI001", "3BR25AI066"]
 
     f_missing_aadhaar = client.get(f"{API}/students?filter=missing_aadhaar", headers=fac).json()
     assert [s["usn"] for s in f_missing_aadhaar["students"]] == [
-        "1XX23CS001",
-        "1XX23CS002",
-        "3BR25AI010",
+        "3BR25AI001",
+        "3BR25AI002",
+        "3BR25EC010",
     ]
 
     # 5. Search by USN, name, email, and course code
     assert [s["usn"] for s in client.get(f"{API}/students?search=kiran", headers=fac).json()["students"]] == [
         "3BR25AI066"
     ]
-    assert [s["usn"] for s in client.get(f"{API}/students?search=CS302", headers=fac).json()["students"]] == [
-        "1XX23CS001",
-        "3BR25AI010",
+    assert [s["usn"] for s in client.get(f"{API}/students?search=1BAI303", headers=fac).json()["students"]] == [
+        "3BR25AI001",
+        "3BR25EC010",
     ]
-    assert [s["usn"] for s in client.get(f"{API}/students?search=bharat@college.edu", headers=fac).json()["students"]] == [
-        "1XX23CS002"
+    assert [s["usn"] for s in client.get(f"{API}/students?search=3br25ai002@student.college.edu", headers=fac).json()["students"]] == [
+        "3BR25AI002"
     ]
 
 
@@ -225,22 +225,22 @@ def test_upload_get_replace_delete_student_photo_png_jpg_webp(photo_env):
     fac = headers["faculty"]
     hod = headers["hod"]
 
-    # 1. Upload PNG for non-066-137 enrolled USN 1XX23CS001
+    # 1. Upload PNG for non-066-137 enrolled USN 3BR25AI001
     png_bytes = _make_image_bytes("PNG", "navy")
     up1 = client.post(
-        f"{API}/students/1XX23CS001/photo",
+        f"{API}/students/3BR25AI001/photo",
         headers=fac,
-        files={"file": ("asha_v1.png", png_bytes, "image/png")},
+        files={"file": ("aarav_v1.png", png_bytes, "image/png")},
     )
     assert up1.status_code == 201, up1.text
     item1 = up1.json()
-    assert item1["usn"] == "1XX23CS001"
+    assert item1["usn"] == "3BR25AI001"
     assert item1["category"] == "photos"
     path1 = storage_dir / item1["file_path"]
     assert path1.is_file()
 
     # Reload via GET /students/{usn}/photo
-    get1 = client.get(f"{API}/students/1XX23CS001/photo", headers=fac)
+    get1 = client.get(f"{API}/students/3BR25AI001/photo", headers=fac)
     assert get1.status_code == 200
     assert get1.headers["content-type"].startswith("image/png")
     assert get1.headers["x-content-type-options"] == "nosniff"
@@ -248,18 +248,18 @@ def test_upload_get_replace_delete_student_photo_png_jpg_webp(photo_env):
     assert get1.content == png_bytes
 
     # Directory listing reflects has_photo=True and photo_url
-    list1 = client.get(f"{API}/students?search=1XX23CS001", headers=fac).json()
+    list1 = client.get(f"{API}/students?search=3BR25AI001", headers=fac).json()
     stu1 = list1["students"][0]
     assert stu1["has_photo"] is True
-    assert stu1["photo_url"] == "/api/student-credentials/students/1XX23CS001/photo"
+    assert stu1["photo_url"] == "/api/student-credentials/students/3BR25AI001/photo"
     assert stu1["photo_credential_id"] == item1["credential_id"]
 
     # 2. Replace with JPG -> cleans up prior DB row & disk file
     jpg_bytes = _make_image_bytes("JPEG", "crimson")
     up2 = client.post(
-        f"{API}/students/1XX23CS001/photo",
+        f"{API}/students/3BR25AI001/photo",
         headers=hod,
-        files={"file": ("asha_v2.jpg", jpg_bytes, "image/jpeg")},
+        files={"file": ("aarav_v2.jpg", jpg_bytes, "image/jpeg")},
     )
     assert up2.status_code == 201, up2.text
     item2 = up2.json()
@@ -270,13 +270,13 @@ def test_upload_get_replace_delete_student_photo_png_jpg_webp(photo_env):
     with Session(engine) as db:
         rows = (
             db.query(StudentCredential)
-            .filter(StudentCredential.usn == "1XX23CS001", StudentCredential.category == "photos")
+            .filter(StudentCredential.usn == "3BR25AI001", StudentCredential.category == "photos")
             .all()
         )
         assert len(rows) == 1
         assert rows[0].credential_id == item2["credential_id"]
 
-    get2 = client.get(f"{API}/students/1XX23CS001/photo", headers=fac)
+    get2 = client.get(f"{API}/students/3BR25AI001/photo", headers=fac)
     assert get2.status_code == 200
     assert get2.headers["content-type"].startswith("image/jpeg")
     assert get2.content == jpg_bytes
@@ -313,13 +313,13 @@ def test_upload_get_replace_delete_student_photo_png_jpg_webp(photo_env):
         assert len(rows_066) == 1
 
     # 4. DELETE removes all photo rows and disk files so has_photo becomes False
-    del_r = client.delete(f"{API}/students/1XX23CS001/photo", headers=fac)
+    del_r = client.delete(f"{API}/students/3BR25AI001/photo", headers=fac)
     assert del_r.status_code == 200, del_r.text
     assert not path2.exists()
-    assert client.get(f"{API}/students/1XX23CS001/photo", headers=fac).status_code == 404
-    assert client.delete(f"{API}/students/1XX23CS001/photo", headers=fac).status_code == 404
+    assert client.get(f"{API}/students/3BR25AI001/photo", headers=fac).status_code == 404
+    assert client.delete(f"{API}/students/3BR25AI001/photo", headers=fac).status_code == 404
 
-    after_del = client.get(f"{API}/students?search=1XX23CS001", headers=fac).json()["students"][0]
+    after_del = client.get(f"{API}/students?search=3BR25AI001", headers=fac).json()["students"][0]
     assert after_del["has_photo"] is False
     assert after_del["photo_url"] is None
 
@@ -340,7 +340,7 @@ def test_student_photo_validation_413_400_404_and_rbac_401_403(photo_env, monkey
     over_5mb = _make_image_bytes("PNG") + (b"\x00" * (5 * 1024 * 1024 + 64))
     assert (
         client.post(
-            f"{API}/students/1XX23CS001/photo",
+            f"{API}/students/3BR25AI001/photo",
             headers=fac,
             files={"file": ("huge.png", over_5mb, "image/png")},
         ).status_code
@@ -350,7 +350,7 @@ def test_student_photo_validation_413_400_404_and_rbac_401_403(photo_env, monkey
     monkeypatch.setattr(app_config, "MAX_CREDENTIAL_FILE_BYTES", 256)
     assert (
         client.post(
-            f"{API}/students/1XX23CS001/photo",
+            f"{API}/students/3BR25AI001/photo",
             headers=fac,
             files={"file": ("over256.png", _make_image_bytes("PNG") + b"A" * 300, "image/png")},
         ).status_code
@@ -370,7 +370,7 @@ def test_student_photo_validation_413_400_404_and_rbac_401_403(photo_env, monkey
     ]
     for fname, payload, mime in invalid_files:
         r = client.post(
-            f"{API}/students/1XX23CS001/photo",
+            f"{API}/students/3BR25AI001/photo",
             headers=fac,
             files={"file": (fname, payload, mime)},
         )
@@ -402,15 +402,15 @@ def test_student_photo_validation_413_400_404_and_rbac_401_403(photo_env, monkey
     valid_png = ("ok.png", _make_image_bytes("PNG"), "image/png")
     for hdr in (None, {"Authorization": "Bearer invalid.jwt.token"}):
         assert client.get(f"{API}/students", headers=hdr).status_code == 401
-        assert client.post(f"{API}/students/1XX23CS001/photo", headers=hdr, files={"file": valid_png}).status_code == 401
-        assert client.get(f"{API}/students/1XX23CS001/photo", headers=hdr).status_code == 401
-        assert client.delete(f"{API}/students/1XX23CS001/photo", headers=hdr).status_code == 401
+        assert client.post(f"{API}/students/3BR25AI001/photo", headers=hdr, files={"file": valid_png}).status_code == 401
+        assert client.get(f"{API}/students/3BR25AI001/photo", headers=hdr).status_code == 401
+        assert client.delete(f"{API}/students/3BR25AI001/photo", headers=hdr).status_code == 401
 
     for role_key in ("student", "principal"):
         hdr = headers[role_key]
         assert client.get(f"{API}/students", headers=hdr).status_code == 403
-        assert client.post(f"{API}/students/1XX23CS001/photo", headers=hdr, files={"file": valid_png}).status_code == 403
-        assert client.get(f"{API}/students/1XX23CS001/photo", headers=hdr).status_code == 403
-        assert client.delete(f"{API}/students/1XX23CS001/photo", headers=hdr).status_code == 403
+        assert client.post(f"{API}/students/3BR25AI001/photo", headers=hdr, files={"file": valid_png}).status_code == 403
+        assert client.get(f"{API}/students/3BR25AI001/photo", headers=hdr).status_code == 403
+        assert client.delete(f"{API}/students/3BR25AI001/photo", headers=hdr).status_code == 403
 
     assert not storage_dir.exists() or not any(storage_dir.rglob("*"))

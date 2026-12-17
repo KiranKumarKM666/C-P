@@ -81,15 +81,15 @@ def cred_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     with Session(engine) as db:
         admin = User(name="Dr. HOD", email="hod@college.edu", role="admin", password_hash="x")
         hod = User(name="Prof. Explicit HOD", email="explicit_hod@college.edu", role="hod", password_hash="x")
-        faculty = User(name="Prof. Meera", email="meera@college.edu", role="faculty", password_hash="x")
-        student_user = User(name="Asha Rao", email="asha@college.edu", role="student", password_hash="x")
+        faculty = User(name="Dr. B M Vidyavathi", email="vidyavathi@bitm.edu", role="faculty", password_hash="x")
+        student_user = User(name="Aarav Sharma", email="3br25ai001@student.college.edu", role="student", password_hash="x")
         principal = User(name="Dr. Principal", email="principal@college.edu", role="principal", password_hash="x")
         db.add_all([admin, hod, faculty, student_user, principal])
         db.flush()
 
         course = Course(
-            course_name="Artificial Intelligence",
-            course_code="AI301",
+            course_name="Data Structures and Applications",
+            course_code="1BAI305",
             semester=3,
             faculty_id=faculty.user_id,
         )
@@ -99,13 +99,13 @@ def cred_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         st_066 = Student(
             usn="3BR25AI066",
             name="Kiran Kumar",
-            email="kiran066@college.edu",
+            email="kiran066@student.college.edu",
             course_id=course.course_id,
         )
         st_alt = Student(
-            usn="1XX23CS066",
-            name="Asha Alt",
-            email="asha.alt@college.edu",
+            usn="3BR25EC066",
+            name="Aarav Alt",
+            email="aarav.alt@student.college.edu",
             course_id=course.course_id,
         )
         db.add_all([st_066, st_alt])
@@ -197,14 +197,14 @@ def test_crud_usn_formats_storage_layout_db_and_audit(cred_env):
     hod = headers["hod"]
     fac = headers["faculty"]
 
-    # 1. Upload bare USNs (066, 100, 137), prefixed USNs (3BR25AI066, 3br25ai137), and alternate prefix (1XX23CS066)
+    # 1. Upload bare USNs (066, 100, 137), prefixed USNs (3BR25AI066, 3br25ai137), and alternate prefix (3BR25EC066)
     uploads = [
         ("066", "aadhaar", ("aadhaar_front.pdf", _make_pdf_bytes(), "application/pdf"), "Front PDF", admin, "3BR25AI066"),
         ("100", "photos", ("passport.jpg", _make_jpeg_bytes(), "image/jpeg"), "Passport Photo", hod, "3BR25AI100"),
         ("137", "documents", ("marks_card.txt", b"Semester 1 GPA: 9.1", "text/plain"), "Grade Note", fac, "3BR25AI137"),
         ("3BR25AI066", "documents", ("resume.docx", _make_ooxml_bytes("docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), "Resume DOCX", fac, "3BR25AI066"),
         ("3br25ai137", "documents", ("sheet.xlsx", _make_ooxml_bytes("xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), "Scores XLSX", admin, "3BR25AI137"),
-        ("1XX23CS066", "photos", ("alt_photo.png", _make_png_bytes("green"), "image/png"), "Alt Prefix Photo", fac, "1XX23CS066"),
+        ("3BR25EC066", "photos", ("alt_photo.png", _make_png_bytes("green"), "image/png"), "Alt Prefix Photo", fac, "3BR25EC066"),
     ]
 
     created_items = []

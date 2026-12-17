@@ -37,10 +37,20 @@ def _make_pdf() -> bytes:
     return b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
 
 
+ADMIN_PW = os.getenv("SEED_ADMIN_PASSWORD", "BitmAdmin@2026")
+FACULTY_PW = os.getenv("SEED_FACULTY_PASSWORD", "BitmFaculty@2026")
+STUDENT_PW = os.getenv("SEED_STUDENT_PASSWORD", "BitmStudent@2026")
+HOD_ROLE_PW = "BitmHod@2026"
+PRINCIPAL_PW = "BitmPrin@2026"
+
+
 def _seed_isolated_db(db_path: Path) -> None:
     env = os.environ.copy()
     env["DATABASE_URL"] = f"sqlite:///{db_path}"
     env["SEED_DEMO_DATA"] = "true"
+    env["SEED_ADMIN_PASSWORD"] = ADMIN_PW
+    env["SEED_FACULTY_PASSWORD"] = FACULTY_PW
+    env["SEED_STUDENT_PASSWORD"] = STUDENT_PW
     subprocess.run(
         [sys.executable, "-m", "app.seed"],
         cwd=str(BACKEND_DIR),
@@ -59,23 +69,23 @@ def _seed_isolated_db(db_path: Path) -> None:
                         name="Prof. Explicit HOD",
                         email="hod_role@college.edu",
                         role="hod",
-                        password_hash=hash_password("hod123"),
+                        password_hash=hash_password(HOD_ROLE_PW),
                     ),
                     User(
                         name="Dr. Principal",
                         email="principal@college.edu",
                         role="principal",
-                        password_hash=hash_password("principal123"),
+                        password_hash=hash_password(PRINCIPAL_PW),
                     ),
                 ]
             )
-            course = db.query(Course).first()
+            course = db.query(Course).filter(Course.course_code == "1BAI305").first() or db.query(Course).first()
             if course is not None and not db.query(Student).filter(Student.usn == "3BR25AI066").first():
                 db.add(
                     Student(
                         usn="3BR25AI066",
                         name="Kiran Kumar",
-                        email="kiran066@college.edu",
+                        email="kiran066@student.college.edu",
                         course_id=course.course_id,
                     )
                 )
@@ -185,7 +195,7 @@ def test_authorized_hod_full_credentials_workflow(live_server):
         page = context.new_page()
 
         try:
-            _login_via_ui(page, base_url, "hod@college.edu", "admin123")
+            _login_via_ui(page, base_url, "hod@college.edu", ADMIN_PW)
             page.wait_for_url("**/dashboard", timeout=10000)
 
             nav_link = page.get_by_role("link", name="Student Credentials")
@@ -283,7 +293,7 @@ def test_authorized_faculty_mobile_viewport(live_server):
         context = _new_context(browser, {"width": 375, "height": 812})
         page_fac = context.new_page()
         try:
-            _login_via_ui(page_fac, base_url, "meera@college.edu", "faculty123")
+            _login_via_ui(page_fac, base_url, "vidyavathi@bitm.edu", FACULTY_PW)
             page_fac.wait_for_url("**/dashboard", timeout=10000)
 
             nav_link = page_fac.get_by_role("link", name="Student Credentials")
@@ -330,7 +340,7 @@ def test_authorized_explicit_hod_role(live_server):
         context = _new_context(browser, {"width": 1280, "height": 800})
         page_hod = context.new_page()
         try:
-            _login_via_ui(page_hod, base_url, "hod_role@college.edu", "hod123")
+            _login_via_ui(page_hod, base_url, "hod_role@college.edu", HOD_ROLE_PW)
             page_hod.wait_for_url("**/dashboard", timeout=10000)
             hod_nav = page_hod.get_by_role("link", name="Student Credentials")
             expect(hod_nav).to_be_visible(timeout=10000)
@@ -355,7 +365,7 @@ def test_unauthorized_student_hides_nav_and_redirects(live_server):
             lambda req: stu_cred_requests.append(req.url) if "/api/student-credentials" in req.url else None,
         )
         try:
-            _login_via_ui(page_stu, base_url, "asha@college.edu", "student123")
+            _login_via_ui(page_stu, base_url, "3br25ai001@student.college.edu", STUDENT_PW)
             page_stu.wait_for_url("**/student", timeout=10000)
             expect(page_stu.get_by_role("link", name="My Portal")).to_be_visible(timeout=10000)
             expect(page_stu.get_by_role("link", name="Student Credentials")).to_have_count(0)
@@ -382,7 +392,7 @@ def test_unauthorized_principal_hides_nav_and_denies_access(live_server):
             lambda req: pri_cred_requests.append(req.url) if "/api/student-credentials" in req.url else None,
         )
         try:
-            _login_via_ui(page_pri, base_url, "principal@college.edu", "principal123")
+            _login_via_ui(page_pri, base_url, "principal@college.edu", PRINCIPAL_PW)
             page_pri.wait_for_url("**/dashboard", timeout=10000)
             expect(page_pri.locator('[role="alert"]')).to_be_visible(timeout=10000)
             expect(page_pri.get_by_role("link", name="Student Credentials")).to_have_count(0)
@@ -407,7 +417,7 @@ def test_document_registry_ui_and_rbac(live_server):
         page = context.new_page()
 
         try:
-            _login_via_ui(page, base_url, "hod@college.edu", "admin123")
+            _login_via_ui(page, base_url, "hod@college.edu", ADMIN_PW)
             page.wait_for_url("**/dashboard", timeout=10000)
 
             # Upload a file in folder 066 first
@@ -456,9 +466,10 @@ def test_quick_present_absent_entry_in_attendance(live_server):
         page = context.new_page()
 
         try:
-            _login_via_ui(page, base_url, "hod@college.edu", "admin123")
+            _login_via_ui(page, base_url, "hod@college.edu", ADMIN_PW)
             page.wait_for_url("**/dashboard", timeout=10000)
 
+            page.locator('select[aria-label="Active Course"]').select_option(label="1BAI305 — Data Structures and Applications")
             page.get_by_role("link", name="Attendance", exact=True).click()
             page.wait_for_url("**/attendance", timeout=10000)
 
@@ -467,17 +478,17 @@ def test_quick_present_absent_entry_in_attendance(live_server):
 
             # Test error detection for unknown & conflicting USNs
             page.locator('[data-testid="quick-present-input"]').fill("001, 999")
-            page.locator('[data-testid="quick-absent-input"]').fill("1XX23CS001")
+            page.locator('[data-testid="quick-absent-input"]').fill("3BR25AI001")
             page.locator('[data-testid="quick-check-btn"]').click()
 
             summary = page.locator('[data-testid="quick-check-summary"]')
             expect(summary).to_be_visible(timeout=5000)
             expect(summary).to_contain_text("999")
-            expect(summary).to_contain_text("1XX23CS001")
+            expect(summary).to_contain_text("3BR25AI001")
 
             # Test valid last-3-digit + full-USN entry and upload
             page.locator('[data-testid="quick-present-input"]').fill("001")
-            page.locator('[data-testid="quick-absent-input"]').fill("1XX23CS002")
+            page.locator('[data-testid="quick-absent-input"]').fill("3BR25AI002")
             page.locator('[data-testid="quick-check-btn"]').click()
             expect(summary).to_contain_text("All USNs verified cleanly", timeout=5000)
 

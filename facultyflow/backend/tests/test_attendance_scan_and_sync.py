@@ -40,27 +40,27 @@ def att_env(tmp_path: Path):
 
     with Session(engine) as db:
         admin = User(name="Dr. HOD", email="hod@college.edu", role="admin", password_hash="x")
-        fac = User(name="Prof. Meera", email="meera@college.edu", role="faculty", password_hash="x")
-        other_fac = User(name="Prof. Ravi", email="ravi@college.edu", role="faculty", password_hash="x")
-        stu_user = User(name="Asha Rao", email="asha@college.edu", role="student", password_hash="x")
+        fac = User(name="Dr. B M Vidyavathi", email="vidyavathi@bitm.edu", role="faculty", password_hash="x")
+        other_fac = User(name="Mr. Tukaram", email="tukaram@bitm.edu", role="faculty", password_hash="x")
+        stu_user = User(name="Aarav Sharma", email="3br25ai001@student.college.edu", role="student", password_hash="x")
         db.add_all([admin, fac, other_fac, stu_user])
         db.flush()
 
-        c1 = Course(course_name="Data Structures", course_code="CS301", semester=3, faculty_id=fac.user_id)
-        c2 = Course(course_name="Operating Systems", course_code="CS302", semester=4, faculty_id=other_fac.user_id)
-        c_empty = Course(course_name="Empty Seminar", course_code="CS399", semester=5, faculty_id=fac.user_id)
+        c1 = Course(course_name="Data Structures and Applications", course_code="1BAI305", semester=3, faculty_id=fac.user_id)
+        c2 = Course(course_name="Object Oriented Programming with Java", course_code="1BAI303", semester=3, faculty_id=other_fac.user_id)
+        c_empty = Course(course_name="Empty Seminar", course_code="1BAI399", semester=3, faculty_id=fac.user_id)
         db.add_all([c1, c2, c_empty])
         db.flush()
 
         students_c1 = [
-            Student(usn="1XX23CS001", name="Asha Rao", email="asha@college.edu", course_id=c1.course_id),
-            Student(usn="1XX23CS002", name="Bharat Kumar", email="bharat@college.edu", course_id=c1.course_id),
-            Student(usn="1XX23CS003", name="Chitra Nair", email="chitra@college.edu", course_id=c1.course_id),
-            Student(usn="1XX23CS004", name="Deepak Shetty", email="deepak@college.edu", course_id=c1.course_id),
-            Student(usn="1XX23CS005", name="Esha Patil", email="esha@college.edu", course_id=c1.course_id),
-            Student(usn="1XX23CS102", name="Zoya Khan", email="zoya@college.edu", course_id=c1.course_id),
-            Student(usn="1XX23CS021", name="Kiran CS", email="kiran.cs@college.edu", course_id=c1.course_id),
-            Student(usn="1XX23EC021", name="Kiran EC", email="kiran.ec@college.edu", course_id=c1.course_id),
+            Student(usn="3BR25AI001", name="Aarav Sharma", email="3br25ai001@student.college.edu", course_id=c1.course_id),
+            Student(usn="3BR25AI002", name="Bhavana Rao", email="3br25ai002@student.college.edu", course_id=c1.course_id),
+            Student(usn="3BR25AI003", name="Chetan Gowda", email="3br25ai003@student.college.edu", course_id=c1.course_id),
+            Student(usn="3BR25AI004", name="Divya Nair", email="3br25ai004@student.college.edu", course_id=c1.course_id),
+            Student(usn="3BR25AI005", name="Eshan Verma", email="3br25ai005@student.college.edu", course_id=c1.course_id),
+            Student(usn="3BR25AI102", name="Zoya Khan", email="zoya@student.college.edu", course_id=c1.course_id),
+            Student(usn="3BR25AI021", name="Kiran AI", email="kiran.ai@student.college.edu", course_id=c1.course_id),
+            Student(usn="3BR25EC021", name="Kiran EC", email="kiran.ec@student.college.edu", course_id=c1.course_id),
         ]
         db.add_all(students_c1)
         db.flush()
@@ -90,7 +90,7 @@ def test_scan_txt_distinct_sections_late_od_excused_inline_and_empty_absent(att_
     fac = headers["faculty"]
 
     # 1. Distinct PRESENT & ABSENT sections with UTF-8 BOM and mixed delimiters
-    bom_txt = "\ufeffPRESENT:\n001, 1XX23CS002\nABSENT:\n003; 004\n"
+    bom_txt = "\ufeffPRESENT:\n001, 3BR25AI002\nABSENT:\n003; 004\n"
     r1 = client.post(
         "/api/attendance/scan",
         headers=fac,
@@ -101,9 +101,9 @@ def test_scan_txt_distinct_sections_late_od_excused_inline_and_empty_absent(att_
     d1 = r1.json()
     assert d1["course_id"] == c1_id
     assert d1["source_type"] == "txt"
-    assert [x["usn"] for x in d1["present_list"]] == ["1XX23CS001", "1XX23CS002"]
+    assert [x["usn"] for x in d1["present_list"]] == ["3BR25AI001", "3BR25AI002"]
     assert [x["status"] for x in d1["present_list"]] == ["Present", "Present"]
-    assert [x["usn"] for x in d1["absent_list"]] == ["1XX23CS003", "1XX23CS004"]
+    assert [x["usn"] for x in d1["absent_list"]] == ["3BR25AI003", "3BR25AI004"]
     assert [x["status"] for x in d1["absent_list"]] == ["Absent", "Absent"]
     assert d1["unmatched"] == []
     assert d1["duplicates"] == []
@@ -134,15 +134,15 @@ def test_scan_txt_distinct_sections_late_od_excused_inline_and_empty_absent(att_
     assert d2["summary"]["can_commit"] is True
     statuses_p = {x["usn"]: x["status"] for x in d2["present_list"]}
     assert statuses_p == {
-        "1XX23CS001": "Present",
-        "1XX23CS002": "Late",
-        "1XX23CS003": "On Duty",
-        "1XX23CS004": "Excused",
+        "3BR25AI001": "Present",
+        "3BR25AI002": "Late",
+        "3BR25AI003": "On Duty",
+        "3BR25AI004": "Excused",
     }
-    assert [(x["usn"], x["status"]) for x in d2["absent_list"]] == [("1XX23CS005", "Absent")]
+    assert [(x["usn"], x["status"]) for x in d2["absent_list"]] == [("3BR25AI005", "Absent")]
 
     # 3. Inline format (both per-line and slash-separated)
-    inline_txt = "1XX23CS001 Present\n002 Absent\n003 P / 004 OD\n005 Late\n1XX23CS102 A\n"
+    inline_txt = "3BR25AI001 Present\n002 Absent\n003 P / 004 OD\n005 Late\n3BR25AI102 A\n"
     r3 = client.post(
         "/api/attendance/scan",
         headers=fac,
@@ -153,12 +153,12 @@ def test_scan_txt_distinct_sections_late_od_excused_inline_and_empty_absent(att_
     d3 = r3.json()
     assert d3["summary"]["can_commit"] is True
     assert {x["usn"]: x["status"] for x in d3["present_list"]} == {
-        "1XX23CS001": "Present",
-        "1XX23CS003": "Present",
-        "1XX23CS004": "On Duty",
-        "1XX23CS005": "Late",
+        "3BR25AI001": "Present",
+        "3BR25AI003": "Present",
+        "3BR25AI004": "On Duty",
+        "3BR25AI005": "Late",
     }
-    assert {x["usn"] for x in d3["absent_list"]} == {"1XX23CS002", "1XX23CS102"}
+    assert {x["usn"] for x in d3["absent_list"]} == {"3BR25AI002", "3BR25AI102"}
 
     # 4. Empty ABSENT: section when PRESENT: has valid tokens
     empty_absent_txt = "PRESENT: 001, 002\nABSENT:\n"
@@ -190,8 +190,8 @@ def test_scan_csv_sectioned_and_tabular(att_env):
     ds = r_sec.json()
     assert ds["source_type"] == "csv"
     assert ds["summary"]["can_commit"] is True
-    assert [x["usn"] for x in ds["present_list"]] == ["1XX23CS001", "1XX23CS002"]
-    assert [x["usn"] for x in ds["absent_list"]] == ["1XX23CS003", "1XX23CS004"]
+    assert [x["usn"] for x in ds["present_list"]] == ["3BR25AI001", "3BR25AI002"]
+    assert [x["usn"] for x in ds["absent_list"]] == ["3BR25AI003", "3BR25AI004"]
 
     # Tabular CSV with header aliases
     tabular_csv = (
@@ -213,12 +213,12 @@ def test_scan_csv_sectioned_and_tabular(att_env):
     assert dt_json["source_type"] == "csv"
     assert dt_json["summary"]["can_commit"] is True
     assert {x["usn"]: x["status"] for x in dt_json["present_list"]} == {
-        "1XX23CS001": "Present",
-        "1XX23CS003": "On Duty",
-        "1XX23CS004": "Late",
-        "1XX23CS005": "Excused",
+        "3BR25AI001": "Present",
+        "3BR25AI003": "On Duty",
+        "3BR25AI004": "Late",
+        "3BR25AI005": "Excused",
     }
-    assert [x["usn"] for x in dt_json["absent_list"]] == ["1XX23CS002"]
+    assert [x["usn"] for x in dt_json["absent_list"]] == ["3BR25AI002"]
 
     # Dual-column CSV
     dual_csv = "present,absent\n001 002,003\n,004\n"
@@ -240,12 +240,12 @@ def test_scan_xlsx_openpyxl_string_leading_zeros_and_numeric_cells(att_env):
     fac = headers["faculty"]
 
     # String "001" preserves leading zeros (distinguishing 001 from 021/101),
-    # numeric int 4 -> "4" matches 1XX23CS004, float 5.0 -> "5" matches 1XX23CS005,
-    # full USN "1XX23CS002" matches 1XX23CS002.
+    # numeric int 4 -> "4" matches 3BR25AI004, float 5.0 -> "5" matches 3BR25AI005,
+    # full USN "3BR25AI002" matches 3BR25AI002.
     xlsx_bytes = _build_xlsx([
         ["usn", "status"],
         ["001", "Present"],
-        ["1XX23CS002", "Absent"],
+        ["3BR25AI002", "Absent"],
         [4, "Absent"],
         [5.0, "OD"],
     ])
@@ -266,10 +266,10 @@ def test_scan_xlsx_openpyxl_string_leading_zeros_and_numeric_cells(att_env):
     assert body["source_type"] == "xlsx"
     assert body["summary"]["can_commit"] is True
     assert {x["usn"]: x["status"] for x in body["present_list"]} == {
-        "1XX23CS001": "Present",
-        "1XX23CS005": "On Duty",
+        "3BR25AI001": "Present",
+        "3BR25AI005": "On Duty",
     }
-    assert {x["usn"] for x in body["absent_list"]} == {"1XX23CS002", "1XX23CS004"}
+    assert {x["usn"] for x in body["absent_list"]} == {"3BR25AI002", "3BR25AI004"}
 
 
 def test_scan_and_verify_usn_errors_unmatched_duplicates_conflicts_ambiguous(att_env):
@@ -293,14 +293,14 @@ def test_scan_and_verify_usn_errors_unmatched_duplicates_conflicts_ambiguous(att
     assert "O01" in du["present_tokens"]
     assert "999" in du["absent_tokens"]
 
-    # 2. Intra-list duplicates: raw duplicate ("001", "001") and distinct tokens resolving to same student ("003", "1XX23CS003")
+    # 2. Intra-list duplicates: raw duplicate ("001", "001") and distinct tokens resolving to same student ("003", "3BR25AI003")
     r_dup = client.post(
         "/api/attendance/verify",
         headers=fac,
         json={
             "course_id": c1_id,
             "present_tokens": ["001", "001"],
-            "absent_tokens": ["003", "1XX23CS003"],
+            "absent_tokens": ["003", "3BR25AI003"],
         },
     )
     assert r_dup.status_code == 200, r_dup.text
@@ -316,7 +316,7 @@ def test_scan_and_verify_usn_errors_unmatched_duplicates_conflicts_ambiguous(att
         json={
             "course_id": c1_id,
             "present_tokens": ["001", "002"],
-            "absent_tokens": ["1XX23CS001", "002"],
+            "absent_tokens": ["3BR25AI001", "002"],
         },
     )
     assert r_conf.status_code == 200, r_conf.text
@@ -325,7 +325,7 @@ def test_scan_and_verify_usn_errors_unmatched_duplicates_conflicts_ambiguous(att
     assert dc["summary"]["conflicts"] == 2
     assert len(dc["conflicts"]) == 2
 
-    # 4. Ambiguous suffix "02" across 1XX23CS002 & 1XX23CS102, and "021" across 1XX23CS021 & 1XX23EC021
+    # 4. Ambiguous suffix "02" across 3BR25AI002 & 3BR25AI102, and "021" across 3BR25AI021 & 3BR25EC021
     r_amb = client.post(
         "/api/attendance/verify",
         headers=fac,
@@ -340,8 +340,8 @@ def test_scan_and_verify_usn_errors_unmatched_duplicates_conflicts_ambiguous(att
     assert da["summary"]["can_commit"] is False
     assert da["summary"]["ambiguous"] == 2
     by_tok = {a["token"]: {c["usn"] for c in a["candidates"]} for a in da["ambiguous"]}
-    assert by_tok["02"] == {"1XX23CS002", "1XX23CS102"}
-    assert by_tok["021"] == {"1XX23CS021", "1XX23EC021"}
+    assert by_tok["02"] == {"3BR25AI002", "3BR25AI102"}
+    assert by_tok["021"] == {"3BR25AI021", "3BR25EC021"}
 
 
 def test_scan_invalid_empty_oversized_and_rbac(att_env):
@@ -475,9 +475,9 @@ def test_sync_atomic_rejections_zero_db_writes(att_env):
         # Intra-list raw duplicate
         {"course_id": c1_id, "date": today, "period": 1, "present_usns": ["001", "001"], "absent_usns": ["003"]},
         # Intra-list resolved duplicate
-        {"course_id": c1_id, "date": today, "period": 1, "present_usns": ["001", "1XX23CS001"], "absent_usns": ["003"]},
+        {"course_id": c1_id, "date": today, "period": 1, "present_usns": ["001", "3BR25AI001"], "absent_usns": ["003"]},
         # Cross-status conflict
-        {"course_id": c1_id, "date": today, "period": 1, "present_usns": ["001"], "absent_usns": ["1XX23CS001"]},
+        {"course_id": c1_id, "date": today, "period": 1, "present_usns": ["001"], "absent_usns": ["3BR25AI001"]},
         # Unresolved ambiguous suffix
         {"course_id": c1_id, "date": today, "period": 1, "present_usns": ["02"], "absent_usns": ["003"]},
         # Invalid resolution (student_id not among candidates for "02")
@@ -487,7 +487,7 @@ def test_sync_atomic_rejections_zero_db_writes(att_env):
             "period": 1,
             "present_usns": ["02"],
             "absent_usns": ["003"],
-            "resolutions": {"02": student_ids["1XX23CS001"]},
+            "resolutions": {"02": student_ids["3BR25AI001"]},
         },
         # Invalid resolution (non-ambiguous/nonexistent token)
         {
@@ -496,7 +496,7 @@ def test_sync_atomic_rejections_zero_db_writes(att_env):
             "period": 1,
             "present_usns": ["001"],
             "absent_usns": ["003"],
-            "resolutions": {"001": student_ids["1XX23CS001"]},
+            "resolutions": {"001": student_ids["3BR25AI001"]},
         },
     ]
 
@@ -533,9 +533,9 @@ def test_sync_insert_update_audit_period_records_summary_and_lock_guard(att_env)
             "period": 2,
             "present_usns": ["001", "02", "005"],
             "absent_usns": ["003", "004"],
-            "resolutions": {"02": student_ids["1XX23CS002"]},
-            "status_overrides": {"1XX23CS005": "Late"},
-            "reason_by_usn": {"1XX23CS003": "Medical"},
+            "resolutions": {"02": student_ids["3BR25AI002"]},
+            "status_overrides": {"3BR25AI005": "Late"},
+            "reason_by_usn": {"3BR25AI003": "Medical"},
         },
     )
     assert r_sync.status_code == 200, r_sync.text
@@ -549,13 +549,13 @@ def test_sync_insert_update_audit_period_records_summary_and_lock_guard(att_env)
     assert sj["updated"] == 0
     assert sj["total_synced"] == 5
     assert {r["usn"]: r["status"] for r in sj["present_records"]} == {
-        "1XX23CS001": "Present",
-        "1XX23CS002": "Present",
-        "1XX23CS005": "Late",
+        "3BR25AI001": "Present",
+        "3BR25AI002": "Present",
+        "3BR25AI005": "Late",
     }
     assert {r["usn"]: r["status"] for r in sj["absent_records"]} == {
-        "1XX23CS003": "Absent",
-        "1XX23CS004": "Absent",
+        "3BR25AI003": "Absent",
+        "3BR25AI004": "Absent",
     }
 
     # 2. Sync period 3 on the same date with different statuses
@@ -576,17 +576,17 @@ def test_sync_insert_update_audit_period_records_summary_and_lock_guard(att_env)
     recs_p2 = client.get(f"/api/attendance/records?course_id={c1_id}&date={today}&period=2", headers=fac)
     assert recs_p2.status_code == 200
     assert {r["usn"]: r["status"] for r in recs_p2.json()} == {
-        "1XX23CS001": "Present",
-        "1XX23CS002": "Present",
-        "1XX23CS003": "Absent",
-        "1XX23CS004": "Absent",
-        "1XX23CS005": "Late",
+        "3BR25AI001": "Present",
+        "3BR25AI002": "Present",
+        "3BR25AI003": "Absent",
+        "3BR25AI004": "Absent",
+        "3BR25AI005": "Late",
     }
     recs_p3 = client.get(f"/api/attendance/records?course_id={c1_id}&date={today}&period=3", headers=fac)
     assert recs_p3.status_code == 200
     assert {r["usn"]: r["status"] for r in recs_p3.json()} == {
-        "1XX23CS001": "Absent",
-        "1XX23CS003": "Present",
+        "3BR25AI001": "Absent",
+        "3BR25AI003": "Present",
     }
 
     # 4. Update existing period 2 records via sync -> creates AttendanceAuditLog
@@ -609,26 +609,26 @@ def test_sync_insert_update_audit_period_records_summary_and_lock_guard(att_env)
     with Session(engine) as db:
         logs = db.query(AttendanceAuditLog).filter(AttendanceAuditLog.course_id == c1_id).all()
         changes = {(l.student_id, l.old_status, l.new_status) for l in logs}
-        assert (student_ids["1XX23CS003"], "Absent", "Present") in changes
-        assert (student_ids["1XX23CS002"], "Present", "Absent") in changes
+        assert (student_ids["3BR25AI003"], "Absent", "Present") in changes
+        assert (student_ids["3BR25AI002"], "Present", "Absent") in changes
 
     # 5. Verify GET /api/courses/{id}/summary matches DB state
     summary_r = client.get(f"/api/courses/{c1_id}/summary", headers=fac)
     assert summary_r.status_code == 200
     by_usn = {row["usn"]: row for row in summary_r.json()}
-    # 1XX23CS001: P2 Present, P3 Absent -> 1/2 = 50%
-    assert by_usn["1XX23CS001"]["attended"] == 1
-    assert by_usn["1XX23CS001"]["total_classes"] == 2
-    assert by_usn["1XX23CS001"]["attendance_pct"] == 50.0
-    # 1XX23CS003: P2 updated to Present, P3 Present -> 2/2 = 100%
-    assert by_usn["1XX23CS003"]["attended"] == 2
-    assert by_usn["1XX23CS003"]["total_classes"] == 2
+    # 3BR25AI001: P2 Present, P3 Absent -> 1/2 = 50%
+    assert by_usn["3BR25AI001"]["attended"] == 1
+    assert by_usn["3BR25AI001"]["total_classes"] == 2
+    assert by_usn["3BR25AI001"]["attendance_pct"] == 50.0
+    # 3BR25AI003: P2 updated to Present, P3 Present -> 2/2 = 100%
+    assert by_usn["3BR25AI003"]["attended"] == 2
+    assert by_usn["3BR25AI003"]["total_classes"] == 2
 
     # 6. Lock guard on /api/attendance/sync AND /api/attendance (atomic: zero partial writes)
     lock_r = client.post(f"/api/courses/{c1_id}/attendance/lock?date={today}", headers=fac)
     assert lock_r.status_code == 200
 
-    # Attempt to change locked 1XX23CS001 (Present -> Absent) along with unlocked/new 1XX23CS102
+    # Attempt to change locked 3BR25AI001 (Present -> Absent) along with unlocked/new 3BR25AI102
     r_locked_sync = client.post(
         "/api/attendance/sync",
         headers=fac,
@@ -636,8 +636,8 @@ def test_sync_insert_update_audit_period_records_summary_and_lock_guard(att_env)
             "course_id": c1_id,
             "date": today,
             "period": 2,
-            "present_usns": ["1XX23CS102"],
-            "absent_usns": ["1XX23CS001"],
+            "present_usns": ["3BR25AI102"],
+            "absent_usns": ["3BR25AI001"],
         },
     )
     assert r_locked_sync.status_code == 400
@@ -652,20 +652,20 @@ def test_sync_insert_update_audit_period_records_summary_and_lock_guard(att_env)
             "date": today,
             "period": 2,
             "records": [
-                {"student_id": student_ids["1XX23CS102"], "status": "Present"},
-                {"student_id": student_ids["1XX23CS001"], "status": "Absent"},
+                {"student_id": student_ids["3BR25AI102"], "status": "Present"},
+                {"student_id": student_ids["3BR25AI001"], "status": "Absent"},
             ],
         },
     )
     assert r_locked_rc.status_code == 400
 
-    # Verify atomic rollback: 1XX23CS102 was NOT inserted for period 2, and 1XX23CS001 remains Present
+    # Verify atomic rollback: 3BR25AI102 was NOT inserted for period 2, and 3BR25AI001 remains Present
     with Session(engine) as db:
         row_102 = (
             db.query(Attendance)
             .filter(
                 Attendance.course_id == c1_id,
-                Attendance.student_id == student_ids["1XX23CS102"],
+                Attendance.student_id == student_ids["3BR25AI102"],
                 Attendance.period == 2,
             )
             .first()
@@ -675,7 +675,7 @@ def test_sync_insert_update_audit_period_records_summary_and_lock_guard(att_env)
             db.query(Attendance)
             .filter(
                 Attendance.course_id == c1_id,
-                Attendance.student_id == student_ids["1XX23CS001"],
+                Attendance.student_id == student_ids["3BR25AI001"],
                 Attendance.period == 2,
             )
             .first()

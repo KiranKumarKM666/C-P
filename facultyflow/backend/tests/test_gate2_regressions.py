@@ -40,13 +40,13 @@ def gate2_photo_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     login_attempts.clear()
 
     with Session(engine) as db:
-        fac = User(name="Prof. Meera", email="meera@college.edu", role="faculty", password_hash="x")
+        fac = User(name="Dr. B M Vidyavathi", email="vidyavathi@bitm.edu", role="faculty", password_hash="x")
         db.add(fac)
         db.flush()
-        c1 = Course(course_name="AI", course_code="AI301", semester=3, faculty_id=fac.user_id)
+        c1 = Course(course_name="Data Structures and Applications", course_code="1BAI305", semester=3, faculty_id=fac.user_id)
         db.add(c1)
         db.flush()
-        db.add(Student(usn="1XX23CS001", name="Asha Rao", email="asha@college.edu", course_id=c1.course_id))
+        db.add(Student(usn="3BR25AI001", name="Aarav Sharma", email="3br25ai001@student.college.edu", course_id=c1.course_id))
         db.commit()
         headers = {"Authorization": f"Bearer {create_token(fac)}"}
 
@@ -58,9 +58,9 @@ def gate2_photo_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         engine.dispose()
 
 
-@pytest.mark.parametrize("bad_usn_segment", ["1XX23CS001%20", "%201XX23CS001", "1XX23CS001%09"])
+@pytest.mark.parametrize("bad_usn_segment", ["3BR25AI001%20", "%203BR25AI001", "3BR25AI001%09"])
 def test_student_photo_rejects_leading_or_trailing_whitespace_in_usn(gate2_photo_env, bad_usn_segment: str):
-    """Leading/trailing whitespace in {usn} (e.g. 1XX23CS001%20) must return 400 and write zero files."""
+    """Leading/trailing whitespace in {usn} (e.g. 3BR25AI001%20) must return 400 and write zero files."""
     client, headers, storage_dir = gate2_photo_env
     png_bytes = _make_png_bytes()
 
