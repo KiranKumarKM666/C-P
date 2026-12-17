@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BarElement, CategoryScale, Chart as ChartJS, LinearScale, Tooltip } from "chart.js";
 import { Bar } from "react-chartjs-2";
 import { api, downloadBlob } from "../api";
@@ -46,22 +46,32 @@ export default function StudentPortal() {
   const [markAppealId, setMarkAppealId] = useState("");
   const [markAppealVal, setMarkAppealVal] = useState("");
   const [markAppealReason, setMarkAppealReason] = useState("");
-  const [expSessId, setExpSessId] = useState("1");
+  const [expSessId, setExpSessId] = useState("");
   const [expReason, setExpReason] = useState("");
   const [expFile, setExpFile] = useState(null);
   const [cmpCategory, setCmpCategory] = useState("studies");
   const [cmpEscalate, setCmpEscalate] = useState(false);
   const [cmpDesc, setCmpDesc] = useState("");
+  const [cieCourseFilter, setCieCourseFilter] = useState("all");
+  const [loadError, setLoadError] = useState("");
   const [toast, setToast] = useState({ msg: "", type: "success" });
+  const expFileInputRef = useRef(null);
 
   const loadAll = async () => {
+    setLoadError("");
+    const errors = [];
+    const safeFetch = (path, fallback) =>
+      api(path).catch((err) => {
+        if (err?.message) errors.push(err.message);
+        return fallback;
+      });
     const [mc, sme, td, rs, cmps, leg] = await Promise.all([
-      api("/me/courses").catch(() => ({ courses: [] })),
-      api("/student/me").catch(() => ({ courses: [] })),
-      api("/me/today").catch(() => ({ date: "", periods: [] })),
-      api("/resources").catch(() => []),
-      api("/complaints").catch(() => []),
-      api("/student-portal").catch(() => null),
+      safeFetch("/me/courses", { courses: [] }),
+      safeFetch("/student/me", { courses: [] }),
+      safeFetch("/me/today", { date: "", periods: [] }),
+      safeFetch("/resources", []),
+      safeFetch("/complaints", []),
+      safeFetch("/student-portal", null),
     ]);
     setCourses(mc?.courses || []);
     setStudentMe(sme || { courses: [] });
@@ -69,13 +79,30 @@ export default function StudentPortal() {
     setResources(rs || []);
     setComplaints(cmps || []);
     setLegacyData(leg);
+    if (errors.length > 0) {
+      setLoadError(errors[0]);
+      setToast({ msg: errors[0], type: "error" });
+    }
   };
 
   useEffect(() => {
     loadAll();
   }, []);
 
-  const cieScores = studentMe.courses?.[0]?.cie_scores || [];
+  const studentCourses = studentMe.courses || [];
+  const hasMultipleCourses = studentCourses.length > 1;
+  const cieScores = studentCourses.flatMap((course) =>
+    (course.cie_scores || []).map((score) => ({
+      ...score,
+      course_id: course.course_id,
+      course_code: course.course_code,
+      display_label: hasMultipleCourses ? `${course.course_code}: ${score.assessment_name}` : score.assessment_name,
+    }))
+  );
+  const filteredCieScores =
+    cieCourseFilter === "all"
+      ? cieScores
+      : cieScores.filter((s) => String(s.course_id) === String(cieCourseFilter));
   const displayCourses =
     courses.length > 0
       ? courses
@@ -114,7 +141,27 @@ export default function StudentPortal() {
         </p>
       </div>
 
+      {loadError && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] text-xs font-medium flex flex-wrap items-center justify-between gap-2"
+        >
+          <span>{loadError}</span>
+          <button type="button" onClick={loadAll} className="btn-outline !min-h-[30px] !py-1 !px-3 !text-xs">
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Course Cards First */}
+      {displayCourses.length === 0 ? (
+        <div className="editorial-card p-6 text-center space-y-1.5 text-xs">
+          <div className="text-sm font-semibold text-[var(--ink)]">No enrolled courses yet</div>
+          <p className="text-[var(--muted)]">
+            Once your instructor enrolls you in a course, your attendance standing and recovery math will appear here.
+          </p>
+        </div>
+      ) : (
       <div className="grid md:grid-cols-2 gap-4">
         {displayCourses.map((c) => {
           const pct = Number(c.attendance_pct ?? 0);
@@ -216,25 +263,43 @@ export default function StudentPortal() {
           );
         })}
       </div>
+      )}
 
       {/* CIE Scores Chart */}
       {cieScores.length > 0 && (
         <div className="editorial-card p-5 min-w-0">
-          <div className="flex items-center gap-2 mb-3">
-            <IconChartBar className="w-4 h-4 text-[var(--accent)]" />
-            <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ink)]">
-              Published CIE Assessment Breakdown (%)
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <IconChartBar className="w-4 h-4 text-[var(--accent)]" />
+              <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ink)]">
+                Published CIE Assessment Breakdown (%)
+              </h2>
+            </div>
+            {hasMultipleCourses && (
+              <select
+                aria-label="Filter CIE chart by course"
+                value={cieCourseFilter}
+                onChange={(e) => setCieCourseFilter(e.target.value)}
+                className="field-select !w-auto !min-h-[32px] !py-1 text-xs"
+              >
+                <option value="all">All Courses ({cieScores.length})</option>
+                {studentCourses.map((c) => (
+                  <option key={c.course_id} value={String(c.course_id)}>
+                    {c.course_code}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
-          <div className="h-48">
+          <div className="h-52">
             <Bar
-              key={resolvedTheme}
+              key={`${resolvedTheme}-${cieCourseFilter}`}
               data={{
-                labels: cieScores.map((s) => s.assessment_name),
+                labels: filteredCieScores.map((s) => s.display_label),
                 datasets: [
                   {
                     label: "Score %",
-                    data: cieScores.map((s) => s.pct),
+                    data: filteredCieScores.map((s) => s.pct),
                     backgroundColor: chartColors.accent,
                     borderRadius: 6,
                     maxBarThickness: 44,
@@ -245,7 +310,17 @@ export default function StudentPortal() {
                 maintainAspectRatio: false,
                 scales: {
                   x: {
-                    ticks: { color: chartColors.muted, font: { size: 11 } },
+                    ticks: {
+                      color: chartColors.muted,
+                      font: { size: 10 },
+                      maxRotation: 40,
+                      minRotation: 0,
+                      autoSkip: false,
+                      callback(val) {
+                        const raw = this.getLabelForValue(val);
+                        return raw && raw.length > 13 ? `${raw.slice(0, 12)}…` : raw;
+                      },
+                    },
                     grid: { display: false },
                     border: { color: chartColors.border },
                   },
@@ -265,6 +340,11 @@ export default function StudentPortal() {
                     bodyColor: chartColors.tooltipInk,
                     padding: 10,
                     cornerRadius: 8,
+                    callbacks: {
+                      title(items) {
+                        return items?.[0]?.label || "";
+                      },
+                    },
                   },
                 },
               }}
@@ -284,10 +364,13 @@ export default function StudentPortal() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (corrReason.trim().length < 3) {
+                return setToast({ msg: "Correction reason must be at least 3 characters.", type: "error" });
+              }
               try {
                 await api(`/attendance/${corrId}/correction-requests`, {
                   method: "POST",
-                  body: { requested_status: corrStatus, reason: corrReason },
+                  body: { requested_status: corrStatus, reason: corrReason.trim() },
                 });
                 setCorrId("");
                 setCorrReason("");
@@ -318,9 +401,10 @@ export default function StudentPortal() {
             </select>
             <input
               required
+              minLength={3}
               value={corrReason}
               onChange={(e) => setCorrReason(e.target.value)}
-              placeholder="Reason"
+              placeholder="Reason (min 3 characters)"
               className="field-input"
             />
             <button type="submit" className="btn-primary w-full">
@@ -354,13 +438,16 @@ export default function StudentPortal() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (markAppealReason.trim().length < 3) {
+                return setToast({ msg: "Appeal reason must be at least 3 characters.", type: "error" });
+              }
               try {
                 await api("/student/correction-request", {
                   method: "POST",
                   body: {
                     mark_id: Number(markAppealId),
                     requested_marks: Number(markAppealVal),
-                    reason: markAppealReason,
+                    reason: markAppealReason.trim(),
                   },
                 });
                 setMarkAppealId("");
@@ -386,7 +473,7 @@ export default function StudentPortal() {
                 .filter((s) => s.mark_id)
                 .map((s) => (
                   <option key={s.mark_id} value={s.mark_id}>
-                    {s.assessment_name} ({s.marks_obtained}/{s.max_marks})
+                    {s.display_label} ({s.marks_obtained}/{s.max_marks})
                   </option>
                 ))}
             </select>
@@ -403,9 +490,10 @@ export default function StudentPortal() {
               />
               <input
                 required
+                minLength={3}
                 value={markAppealReason}
                 onChange={(e) => setMarkAppealReason(e.target.value)}
-                placeholder="Reason"
+                placeholder="Reason (min 3 chars)"
                 className="field-input"
               />
             </div>
@@ -417,17 +505,23 @@ export default function StudentPortal() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (!expSessId) {
+                return setToast({ msg: "Enter the Class Session ID first.", type: "error" });
+              }
               const fd = new FormData();
               fd.append("session_id", expSessId);
-              fd.append("reason", expReason);
+              fd.append("reason", expReason.trim());
               if (expFile) fd.append("file", expFile);
-              await api("/absence-explanations", { method: "POST", body: fd })
-                .then(() => {
-                  setExpReason("");
-                  setExpFile(null);
-                  setToast({ msg: "Proof submitted.", type: "success" });
-                })
-                .catch((e2) => setToast({ msg: e2.message, type: "error" }));
+              try {
+                await api("/absence-explanations", { method: "POST", body: fd });
+                setExpSessId("");
+                setExpReason("");
+                setExpFile(null);
+                if (expFileInputRef.current) expFileInputRef.current.value = "";
+                setToast({ msg: "Proof submitted.", type: "success" });
+              } catch (e2) {
+                setToast({ msg: e2.message || "Failed to submit proof.", type: "error" });
+              }
             }}
             className="pt-3 border-t border-[var(--border)] space-y-2"
           >
@@ -439,8 +533,11 @@ export default function StudentPortal() {
               value={expSessId}
               onChange={(e) => setExpSessId(e.target.value)}
               className="field-input font-mono tabular-nums"
-              placeholder="Session ID"
+              placeholder="Class Session ID (e.g. 12)"
             />
+            <p className="text-[11px] text-[var(--muted)]">
+              Enter the numeric Class Session ID for the missed session.
+            </p>
             <input
               required
               value={expReason}
@@ -449,6 +546,7 @@ export default function StudentPortal() {
               placeholder="Absence reason"
             />
             <input
+              ref={expFileInputRef}
               type="file"
               accept=".pdf,.png,.jpg,.jpeg,.txt"
               onChange={(e) => setExpFile(e.target.files?.[0] || null)}
@@ -481,7 +579,13 @@ export default function StudentPortal() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}.pdf`)}
+                  onClick={async () => {
+                    try {
+                      await downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}.pdf`);
+                    } catch (err) {
+                      setToast({ msg: err.message || "Failed to download resource.", type: "error" });
+                    }
+                  }}
                   className="btn-outline !min-h-[32px] !py-1 !px-3 shrink-0"
                 >
                   <IconDownload className="w-3 h-3" />
@@ -501,7 +605,7 @@ export default function StudentPortal() {
                 <span>Today&apos;s Classes:</span>
               </div>
               {today.periods.map((p) => (
-                <div key={p.slot_id} className="text-[var(--muted)] font-mono tabular-nums">
+                <div key={`${p.slot_id}-${p.period}`} className="text-[var(--muted)] font-mono tabular-nums">
                   P{p.period}: {p.course_code} ({p.room})
                 </div>
               ))}
@@ -522,9 +626,12 @@ export default function StudentPortal() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (cmpDesc.trim().length < 5) {
+                return setToast({ msg: "Please describe your concern in at least 5 characters.", type: "error" });
+              }
               const res = await api("/complaints", {
                 method: "POST",
-                body: { category: cmpCategory, escalate_to_principal: cmpEscalate, description: cmpDesc },
+                body: { category: cmpCategory, escalate_to_principal: cmpEscalate, description: cmpDesc.trim() },
               }).catch((e2) => {
                 setToast({ msg: e2.message, type: "error" });
                 return null;
@@ -550,10 +657,11 @@ export default function StudentPortal() {
             </select>
             <textarea
               required
+              minLength={5}
               rows={2}
               value={cmpDesc}
               onChange={(e) => setCmpDesc(e.target.value)}
-              placeholder="Describe concern privately..."
+              placeholder="Describe concern privately (min 5 characters)..."
               className="field-textarea"
             />
             <label className="flex items-center gap-2 text-[var(--ink-body)] cursor-pointer select-none">
@@ -571,26 +679,32 @@ export default function StudentPortal() {
           </form>
 
           <div className="space-y-2 max-h-48 overflow-y-auto pt-2.5 border-t border-[var(--border)]">
-            {complaints.map((c) => (
-              <div key={c.complaint_id} className="editorial-soft p-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-semibold text-[var(--ink)] tabular-nums">{c.reference_code}</span>
-                  <span className="pill pill-lilac">{c.status}</span>
-                </div>
-                <div className="text-[var(--ink-body)] leading-relaxed">{c.description}</div>
-                {c.replies?.map((r) => (
-                  <div
-                    key={r.reply_id}
-                    className="flex items-start gap-1 text-[var(--accent)] pt-0.5 border-l-2 border-[var(--accent)] pl-2"
-                  >
-                    <IconChevronRight className="w-3 h-3 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>{r.sender_role}:</strong> {r.body}
-                    </span>
-                  </div>
-                ))}
+            {complaints.length === 0 ? (
+              <div className="editorial-soft p-3 text-center text-[var(--muted)]">
+                No private grievances submitted yet.
               </div>
-            ))}
+            ) : (
+              complaints.map((c) => (
+                <div key={c.complaint_id} className="editorial-soft p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-[var(--ink)] tabular-nums">{c.reference_code}</span>
+                    <span className="pill pill-lilac">{c.status}</span>
+                  </div>
+                  <div className="text-[var(--ink-body)] leading-relaxed">{c.description}</div>
+                  {c.replies?.map((r) => (
+                    <div
+                      key={r.reply_id}
+                      className="flex items-start gap-1 text-[var(--accent)] pt-0.5 border-l-2 border-[var(--accent)] pl-2"
+                    >
+                      <IconChevronRight className="w-3 h-3 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>{r.sender_role}:</strong> {r.body}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>

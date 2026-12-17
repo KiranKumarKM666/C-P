@@ -26,6 +26,19 @@ function deliveryPillClass(status) {
   return "pill pill-neutral";
 }
 
+function createRequestKey() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function formatTimestamp(value) {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleString();
+}
+
 export default function ParentNotifications({ courseId, students, isAdmin }) {
   const [selection, setSelection] = useState("");
   const studentId = students.some((s) => String(s.student_id) === selection)
@@ -97,7 +110,7 @@ export default function ParentNotifications({ courseId, students, isAdmin }) {
     };
     const fingerprint = JSON.stringify(payload);
     if (lastRequest.current?.fingerprint !== fingerprint) {
-      lastRequest.current = { fingerprint, key: crypto.randomUUID() };
+      lastRequest.current = { fingerprint, key: createRequestKey() };
     }
     const route = action === "marks_report" ? "marks-report" : "request";
     submit(async () => {
@@ -348,7 +361,9 @@ export default function ParentNotifications({ courseId, students, isAdmin }) {
                       {students.find((s) => s.student_id === row.student_id)?.name || row.student_id}
                     </td>
                     <td className="text-[var(--ink-body)]">
-                      {row.kind === "custom" ? actions[row.purpose] : kinds[row.kind]}
+                      {row.kind === "custom"
+                        ? actions[row.purpose] || row.purpose || "Faculty request"
+                        : kinds[row.kind] || row.kind || "Notification"}
                     </td>
                     <td>
                       <span className={deliveryPillClass(row.status)}>
@@ -357,7 +372,7 @@ export default function ParentNotifications({ courseId, students, isAdmin }) {
                       </span>
                     </td>
                     <td className="text-xs text-[var(--muted)] tabular-nums whitespace-nowrap">
-                      {new Date(row.created_at).toLocaleString()}
+                      {formatTimestamp(row.created_at)}
                     </td>
                   </tr>
                 ))}

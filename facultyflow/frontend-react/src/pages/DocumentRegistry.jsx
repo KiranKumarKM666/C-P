@@ -75,6 +75,11 @@ export default function DocumentRegistry() {
     }
   }, []);
 
+  const closePreview = useCallback(() => {
+    revokePreviewUrl();
+    setPreview(null);
+  }, [revokePreviewUrl]);
+
   useEffect(() => {
     return () => {
       revokePreviewUrl();
@@ -83,12 +88,17 @@ export default function DocumentRegistry() {
 
   useEffect(() => {
     if (!preview) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e) => {
       if (e.key === "Escape") closePreview();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [preview]);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [preview, closePreview]);
 
   const fetchRecords = useCallback(async () => {
     if (!authorized) return;
@@ -136,11 +146,6 @@ export default function DocumentRegistry() {
       return haystack.includes(q);
     });
   }, [records, search, category]);
-
-  const closePreview = () => {
-    revokePreviewUrl();
-    setPreview(null);
-  };
 
   const handlePreview = async (item) => {
     if (!authorized) return;
@@ -335,7 +340,7 @@ export default function DocumentRegistry() {
       ) : (
         <>
           {/* Desktop / Tablet Table */}
-          <div className="hidden md:block editorial-card overflow-x-auto">
+          <div className="hidden md:block editorial-card overflow-x-auto max-h-[600px] overflow-y-auto">
             <table className="data-table" data-testid="registry-table">
               <thead>
                 <tr>
@@ -433,9 +438,14 @@ export default function DocumentRegistry() {
               const isBusy = busyId === rec.credential_id;
               return (
                 <div key={rec.credential_id} className="editorial-card p-3.5 space-y-2 text-xs min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-[var(--ink)] tabular-nums">{rec.usn}</span>
-                    <span className={`pill ${meta.badgeClass}`}>{meta.label}</span>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono font-semibold text-[var(--ink)] tabular-nums">{rec.usn}</span>
+                      <div className="text-[11px] text-[var(--muted)] truncate">
+                        {rec.student_name || `Roll ${rec.roll_number}`}
+                      </div>
+                    </div>
+                    <span className={`pill shrink-0 ${meta.badgeClass}`}>{meta.label}</span>
                   </div>
                   <div className="font-medium text-[var(--ink)] break-all">{rec.original_filename}</div>
                   {rec.label && <div className="text-[11px] text-[var(--muted)]">Label: {rec.label}</div>}

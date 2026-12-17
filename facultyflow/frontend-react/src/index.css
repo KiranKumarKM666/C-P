@@ -30,10 +30,6 @@
   --accent-hover: #004494;
   --accent-soft: rgba(0, 91, 181, 0.11);
 
-  --coral: var(--accent);
-  --coral-hover: var(--accent-hover);
-  --coral-soft: var(--accent-soft);
-
   --mint-bg: #E8F8EE;
   --mint-ink: #137333;
   --cream-warn-bg: #FFF4E0;
@@ -171,7 +167,6 @@ code,
   /* Buttons */
   .btn-ink,
   .btn-primary,
-  .btn-coral,
   .btn-outline {
     display: inline-flex;
     align-items: center;
@@ -188,27 +183,14 @@ code,
     transition: transform 150ms var(--ease-out), background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out, opacity 150ms ease-out;
   }
 
-  .btn-ink:focus-visible,
-  .btn-primary:focus-visible,
-  .btn-coral:focus-visible,
-  .btn-outline:focus-visible,
-  a:focus-visible,
-  button:focus-visible,
-  [role="tab"]:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
   .btn-ink:active,
   .btn-primary:active,
-  .btn-coral:active,
   .btn-outline:active {
     transform: scale(0.98);
   }
 
   .btn-ink:disabled,
   .btn-primary:disabled,
-  .btn-coral:disabled,
   .btn-outline:disabled {
     opacity: 0.45;
     cursor: not-allowed;
@@ -224,14 +206,12 @@ code,
     background: var(--ink-hover);
   }
 
-  .btn-primary,
-  .btn-coral {
+  .btn-primary {
     background: var(--accent-btn);
     color: #FFFFFF;
   }
 
-  .btn-primary:hover:not(:disabled),
-  .btn-coral:hover:not(:disabled) {
+  .btn-primary:hover:not(:disabled) {
     background: var(--accent-btn-hover);
   }
 
@@ -331,6 +311,7 @@ code,
     color: var(--muted);
     padding: 10px 14px;
     border-bottom: 1px solid var(--border);
+    box-shadow: inset 0 -1px 0 var(--border);
     background: var(--bg-soft);
   }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, getUser } from "../api";
 import { useCourse } from "../context/CourseContext";
 import { IconMic, IconSend, IconSparkles, IconX } from "./Icons";
@@ -10,6 +10,8 @@ export default function Chatbot() {
   const [query, setQuery] = useState("");
   const [listening, setListening] = useState(false);
   const [loading, setLoading] = useState(false);
+  const recognitionRef = useRef(null);
+  const messagesContainerRef = useRef(null);
   const [messages, setMessages] = useState([
     {
       role: "assistant",
@@ -25,6 +27,27 @@ export default function Chatbot() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !messagesContainerRef.current) return;
+    messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+  }, [messages, loading, open]);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort?.();
+        } catch {
+          // Ignore recognition cleanup errors
+        }
+        recognitionRef.current = null;
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   if (!user) return null;
 
@@ -64,7 +87,17 @@ export default function Chatbot() {
     }
   };
 
-  const startVoice = () => {
+  const toggleVoice = () => {
+    if (listening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      recognitionRef.current = null;
+      setListening(false);
+      return;
+    }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
       setMessages((m) => [
@@ -75,15 +108,28 @@ export default function Chatbot() {
     }
     const rec = new SR();
     rec.lang = "en-IN";
+    recognitionRef.current = rec;
     setListening(true);
     rec.onresult = (ev) => {
       const transcript = ev.results?.[0]?.[0]?.transcript || "";
+      recognitionRef.current = null;
       setListening(false);
       if (transcript) runQuery(transcript, true);
     };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
-    rec.start();
+    rec.onerror = () => {
+      recognitionRef.current = null;
+      setListening(false);
+    };
+    rec.onend = () => {
+      recognitionRef.current = null;
+      setListening(false);
+    };
+    try {
+      rec.start();
+    } catch {
+      recognitionRef.current = null;
+      setListening(false);
+    }
   };
 
   const quickPrompts =
@@ -106,7 +152,7 @@ export default function Chatbot() {
         <div
           role="dialog"
           aria-label="Academic Assistant"
-          className="editorial-card w-[380px] max-w-[calc(100vw-24px)] flex flex-col max-h-[540px] overflow-hidden shadow-float animate-reveal"
+          className="editorial-card w-[380px] max-w-[calc(100vw-2rem)] flex flex-col max-h-[min(540px,calc(100dvh-5.5rem))] overflow-hidden shadow-float animate-reveal"
         >
           <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-material-thick)] backdrop-blur-xl flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -132,7 +178,7 @@ export default function Chatbot() {
             </button>
           </div>
 
-          <div className="p-3.5 overflow-y-auto flex-1 space-y-2.5 text-xs bg-[var(--bg-canvas)]/40">
+          <div ref={messagesContainerRef} className="p-3.5 overflow-y-auto flex-1 space-y-2.5 text-xs bg-[var(--bg-canvas)]/40">
             {messages.map((m, i) => (
               <div
                 key={i}
@@ -150,7 +196,7 @@ export default function Chatbot() {
                 )}
                 {m.draftCard && (
                   <div className="mt-2.5 claude-terminal p-2.5 text-[11px] space-y-1">
-                    <div className="text-[var(--accent)] font-semibold">
+                    <div className="text-[#409CFF] font-semibold">
                       Draft Ready — Human Approval Required
                     </div>
                     <div className="leading-relaxed">{m.draftCard.draft_text}</div>
@@ -194,7 +240,7 @@ export default function Chatbot() {
             />
             <button
               type="button"
-              onClick={startVoice}
+              onClick={toggleVoice}
               aria-label={listening ? "Stop voice input" : "Start voice input"}
               className={`btn-outline !min-h-[36px] !py-1 !px-2.5 !text-xs shrink-0 ${
                 listening

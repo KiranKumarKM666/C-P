@@ -17,7 +17,7 @@ export function Toast({ message, type = "success", onClear }) {
     <div
       role="status"
       aria-live="polite"
-      className={`fixed top-5 right-5 z-50 w-auto max-w-[calc(100vw-2.5rem)] sm:max-w-sm px-4 py-3 rounded-2xl border bg-[var(--bg-material-thick)] backdrop-blur-xl shadow-float text-xs font-medium animate-reveal flex items-center justify-between gap-3 ${
+      className={`fixed top-3 right-3 left-3 sm:left-auto sm:top-5 sm:right-5 z-[60] w-auto sm:max-w-sm px-4 py-3 rounded-2xl border bg-[var(--bg-material-thick)] backdrop-blur-xl shadow-float text-xs font-medium animate-reveal flex items-center justify-between gap-3 ${
         isError
           ? "border-[var(--pink-err-ink)]/35 text-[var(--pink-err-ink)]"
           : "border-[var(--border-strong)] text-[var(--ink)]"

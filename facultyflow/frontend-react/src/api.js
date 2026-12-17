@@ -14,19 +14,70 @@ export function getUser() {
   }
 }
 
+function notifyAuthChanged() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("ff-auth-changed"));
+  }
+}
+
+export function getLocalISODate(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatErrorDetail(detail) {
+  if (!detail) return "";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const locParts = Array.isArray(item.loc)
+            ? item.loc.filter((part) => part !== "body")
+            : [];
+          const loc = locParts.join(".");
+          const msg = item.msg || JSON.stringify(item);
+          return loc ? `${loc}: ${msg}` : msg;
+        }
+        return String(item);
+      })
+      .filter(Boolean)
+      .join("; ");
+  }
+  return JSON.stringify(detail);
+}
+
 export function setAuth(token, user) {
+  const prevToken = sessionStorage.getItem("ff_token") || localStorage.getItem("ff_token");
+  const prevUserRaw = sessionStorage.getItem("ff_user") || localStorage.getItem("ff_user");
+  const nextUserRaw = JSON.stringify(user);
   sessionStorage.setItem("ff_token", token);
-  sessionStorage.setItem("ff_user", JSON.stringify(user));
+  sessionStorage.setItem("ff_user", nextUserRaw);
   localStorage.setItem("ff_token", token);
-  localStorage.setItem("ff_user", JSON.stringify(user));
+  localStorage.setItem("ff_user", nextUserRaw);
+  if (prevToken !== token || prevUserRaw !== nextUserRaw) {
+    notifyAuthChanged();
+  }
 }
 
 export function clearAuth() {
+  const hadAuth = Boolean(
+    sessionStorage.getItem("ff_token") ||
+      localStorage.getItem("ff_token") ||
+      sessionStorage.getItem("ff_user") ||
+      localStorage.getItem("ff_user")
+  );
   sessionStorage.removeItem("ff_token");
   sessionStorage.removeItem("ff_user");
   localStorage.removeItem("ff_token");
   localStorage.removeItem("ff_user");
   localStorage.removeItem("ff_course_id");
+  if (hadAuth) {
+    notifyAuthChanged();
+  }
 }
 
 export async function api(path, opts = {}) {
@@ -68,9 +119,7 @@ export async function api(path, opts = {}) {
       data = { detail: text };
     }
     if (!res.ok) {
-      const msg =
-        (data && (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail))) ||
-        `Request failed (${res.status})`;
+      const msg = (data && formatErrorDetail(data.detail)) || `Request failed (${res.status})`;
       throw new Error(msg);
     }
     return data;

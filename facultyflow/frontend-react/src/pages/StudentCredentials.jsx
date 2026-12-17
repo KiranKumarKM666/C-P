@@ -263,6 +263,7 @@ export default function StudentCredentials() {
   const replaceInputRefs = useRef({});
 
   const [toast, setToast] = useState({ msg: "", type: "success" });
+  const folderSeqRef = useRef(0);
 
   const revokePreviewUrl = useCallback(() => {
     if (previewUrlRef.current) {
@@ -270,6 +271,11 @@ export default function StudentCredentials() {
       previewUrlRef.current = null;
     }
   }, []);
+
+  const closePreview = useCallback(() => {
+    revokePreviewUrl();
+    setPreview(null);
+  }, [revokePreviewUrl]);
 
   useEffect(() => {
     return () => {
@@ -279,12 +285,17 @@ export default function StudentCredentials() {
 
   useEffect(() => {
     if (!preview) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e) => {
       if (e.key === "Escape") closePreview();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [preview]);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [preview, closePreview]);
 
   const fetchFolders = useCallback(async () => {
     if (!authorized) return;
@@ -343,17 +354,22 @@ export default function StudentCredentials() {
   const openFolder = useCallback(
     async (usn) => {
       if (!authorized || !usn) return;
+      const seq = ++folderSeqRef.current;
       setActiveUsn(usn);
       setLoadingDetail(true);
       setSectionErrors({ aadhaar: "", photos: "", documents: "" });
       try {
         const detail = await api(`/student-credentials/folders/${encodeURIComponent(usn)}`);
+        if (seq !== folderSeqRef.current) return;
         setFolderDetail(detail);
       } catch (err) {
+        if (seq !== folderSeqRef.current) return;
         setToast({ msg: err.message || `Could not open folder ${usn}`, type: "error" });
         setFolderDetail(null);
       } finally {
-        setLoadingDetail(false);
+        if (seq === folderSeqRef.current) {
+          setLoadingDetail(false);
+        }
       }
     },
     [authorized]
@@ -595,11 +611,6 @@ export default function StudentCredentials() {
     }
   };
 
-  const closePreview = () => {
-    revokePreviewUrl();
-    setPreview(null);
-  };
-
   const handleDownload = async (item) => {
     if (!authorized) return;
     try {
@@ -681,6 +692,7 @@ export default function StudentCredentials() {
                 type="button"
                 data-testid="back-to-folders"
                 onClick={() => {
+                  folderSeqRef.current += 1;
                   setActiveUsn(null);
                   setFolderDetail(null);
                   if (searchParams.has("usn")) {
@@ -887,7 +899,9 @@ export default function StudentCredentials() {
                                   </div>
                                 </div>
                                 <span className="pill pill-neutral font-mono tabular-nums !text-[10px] shrink-0">
-                                  {(item.file_ext || "").toUpperCase()} • {formatBytes(item.file_size)}
+                                  {item.file_ext
+                                    ? `${item.file_ext.toUpperCase()} • ${formatBytes(item.file_size)}`
+                                    : formatBytes(item.file_size)}
                                 </span>
                               </div>
 
@@ -1189,7 +1203,7 @@ export default function StudentCredentials() {
 
           {/* Compact Folder Grid (066-137) */}
           <section className="space-y-3 min-w-0" aria-label="Credential Folders">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <IconFolderLock className="w-4 h-4 text-[var(--accent)]" />
                 <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)] tabular-nums">
@@ -1260,7 +1274,7 @@ export default function StudentCredentials() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 font-mono text-[10px] tabular-nums">
+                      <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] tabular-nums">
                         <span
                           className={`px-1.5 py-0.5 rounded ${
                             counts.aadhaar > 0
@@ -1313,7 +1327,7 @@ export default function StudentCredentials() {
             if (e.target === e.currentTarget) closePreview();
           }}
         >
-          <div className="editorial-card w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-reveal shadow-float">
+          <div className="editorial-card w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden animate-reveal shadow-float">
             <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-material-thick)] flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-semibold text-sm text-[var(--ink)] truncate">{preview.filename}</div>
@@ -1322,7 +1336,12 @@ export default function StudentCredentials() {
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => downloadBlob(toApiPath(preview.downloadUrl), preview.filename)}
+                  onClick={() =>
+                    handleDownload({
+                      download_url: preview.downloadUrl,
+                      original_filename: preview.filename,
+                    })
+                  }
                   className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
                 >
                   <IconDownload className="w-3.5 h-3.5" />
@@ -1345,16 +1364,16 @@ export default function StudentCredentials() {
                 <img
                   src={preview.url}
                   alt={preview.filename}
-                  className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-sm"
+                  className="max-w-full max-h-[68dvh] object-contain rounded-lg shadow-sm"
                 />
               ) : preview.mimeType === "application/pdf" ? (
                 <iframe
                   title={preview.filename}
                   src={preview.url}
-                  className="w-full h-[70vh] rounded-lg border border-[var(--border)] bg-white"
+                  className="w-full h-[68dvh] rounded-lg border border-[var(--border)] bg-white"
                 />
               ) : preview.textContent !== null ? (
-                <pre className="w-full max-h-[70vh] overflow-auto p-4 rounded-xl bg-[var(--bg-surface)] text-[var(--ink)] border border-[var(--border)] text-xs font-mono whitespace-pre-wrap break-words">
+                <pre className="w-full max-h-[68dvh] overflow-auto p-4 rounded-xl bg-[var(--bg-surface)] text-[var(--ink)] border border-[var(--border)] text-xs font-mono whitespace-pre-wrap break-words">
                   {preview.textContent}
                 </pre>
               ) : (
@@ -1364,7 +1383,12 @@ export default function StudentCredentials() {
                   </p>
                   <button
                     type="button"
-                    onClick={() => downloadBlob(toApiPath(preview.downloadUrl), preview.filename)}
+                    onClick={() =>
+                      handleDownload({
+                        download_url: preview.downloadUrl,
+                        original_filename: preview.filename,
+                      })
+                    }
                     className="btn-primary !text-xs"
                   >
                     <IconDownload className="w-3.5 h-3.5" />

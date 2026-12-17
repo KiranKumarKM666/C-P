@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api, clearAuth, getToken, getUser, setAuth } from "../api";
 import { useCourse } from "../context/CourseContext";
 import { useTheme } from "../context/ThemeContext";
@@ -29,8 +29,10 @@ const THEME_META = {
 };
 
 export default function Navbar() {
-  const user = getUser();
+  const [user, setUser] = useState(() => getUser());
   const navigate = useNavigate();
+  const location = useLocation();
+  const navRef = useRef(null);
   const { courses, selectedCourseId, selectCourse } = useCourse();
   const { theme, setTheme, cycleTheme } = useTheme();
 
@@ -40,28 +42,44 @@ export default function Navbar() {
   const [profileErr, setProfileErr] = useState("");
 
   useEffect(() => {
+    const syncUser = () => setUser(getUser());
+    window.addEventListener("ff-auth-changed", syncUser);
+    window.addEventListener("storage", syncUser);
+    return () => {
+      window.removeEventListener("ff-auth-changed", syncUser);
+      window.removeEventListener("storage", syncUser);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!profileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e) => {
       if (e.key === "Escape") setProfileOpen(false);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
   }, [profileOpen]);
 
   const logout = () => {
     clearAuth();
+    window.dispatchEvent(new Event("ff-auth-changed"));
     navigate("/login");
   };
 
-  if (!user) return null;
-
-  const role = (user.role || "").trim().toLowerCase();
+  const role = (user?.role || "").trim().toLowerCase();
   const isCredentialAuthorized = (u) =>
     ["admin", "hod", "faculty"].includes((u?.role || "").trim().toLowerCase());
   const isStaff = isCredentialAuthorized(user);
-  const isHod = ["admin", "hod"].includes(role);
+  const isAdmin = role === "admin";
 
-  const links = isStaff
+  const links = !user
+    ? []
+    : isStaff
     ? [
         { to: "/dashboard", label: "Dashboard", Icon: IconDashboard },
         { to: "/students", label: "Students", Icon: IconUsers },
@@ -75,11 +93,31 @@ export default function Navbar() {
               { to: "/document-registry", label: "Document Registry", Icon: IconDatabase },
             ]
           : []),
-        ...(isHod ? [{ to: "/admin", label: "Admin", Icon: IconShield }] : []),
+        ...(isAdmin ? [{ to: "/admin", label: "Admin", Icon: IconShield }] : []),
       ]
     : role === "student"
     ? [{ to: "/student", label: "My Portal", Icon: IconGraduationCap }]
     : [];
+
+  useEffect(() => {
+    const navEl = navRef.current;
+    if (!navEl) return;
+    const activeEl = navEl.querySelector('[aria-current="page"]');
+    if (!activeEl) return;
+    const navRect = navEl.getBoundingClientRect();
+    const linkRect = activeEl.getBoundingClientRect();
+    if (linkRect.left < navRect.left || linkRect.right > navRect.right) {
+      const targetLeft =
+        navEl.scrollLeft + (linkRect.left - navRect.left) - (navRect.width - linkRect.width) / 2;
+      if (typeof navEl.scrollTo === "function") {
+        navEl.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+      } else {
+        navEl.scrollLeft = Math.max(0, targetLeft);
+      }
+    }
+  }, [location.pathname, links.length]);
+
+  if (!user) return null;
 
   const openProfile = () => {
     setProfile({ name: user.name, email: user.email, password: "" });
@@ -97,6 +135,8 @@ export default function Navbar() {
       if (profile.password) body.password = profile.password;
       const updated = await api("/auth/me", { method: "PUT", body });
       setAuth(getToken(), updated);
+      setUser(updated);
+      window.dispatchEvent(new Event("ff-auth-changed"));
       setProfile({ name: updated.name, email: updated.email, password: "" });
       setProfileMsg("Profile updated cleanly.");
     } catch (err) {
@@ -110,14 +150,14 @@ export default function Navbar() {
   return (
     <>
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg-material)] backdrop-blur-xl supports-[backdrop-filter]:bg-[var(--bg-material)]">
-        <div className="max-w-7xl mx-auto px-4 min-w-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 min-w-0">
           {/* Row 1: Brand + Course Picker + Theme Switcher + Profile + Sign out */}
-          <div className="py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2.5 shrink-0 min-w-0">
-              <span className="w-8 h-8 rounded-xl bg-[var(--ink)] text-[var(--ink-inverse)] flex items-center justify-center shadow-sm shrink-0">
+          <div className="py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
+              <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[var(--ink)] text-[var(--ink-inverse)] flex items-center justify-center shadow-sm shrink-0">
                 <IconGraduationCap className="w-4 h-4" />
               </span>
-              <span className="font-semibold text-[16px] tracking-tight text-[var(--ink)] truncate">
+              <span className="font-semibold text-[15px] sm:text-[16px] tracking-tight text-[var(--ink)] whitespace-nowrap">
                 FacultyFlow
               </span>
             </div>
@@ -146,7 +186,7 @@ export default function Navbar() {
                 onClick={cycleTheme}
                 aria-label={`Theme: ${activeThemeLabel} (switch)`}
                 title={`Theme: ${activeThemeLabel} — click to switch`}
-                className="sm:hidden min-w-[40px] min-h-[40px] rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--ink)] transition-colors"
+                className="sm:hidden min-w-[36px] min-h-[36px] rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--ink)] transition-colors"
               >
                 <ActiveThemeIcon className="w-4 h-4" />
               </button>
@@ -185,7 +225,7 @@ export default function Navbar() {
                 onClick={openProfile}
                 aria-label="Edit your account profile"
                 title="Edit your account profile"
-                className="md:hidden min-w-[40px] min-h-[40px] sm:min-w-[34px] sm:min-h-[34px] rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--ink)] transition-colors"
+                className="md:hidden min-w-[36px] min-h-[36px] sm:min-w-[34px] sm:min-h-[34px] rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--ink)] transition-colors"
               >
                 <IconUser className="w-4 h-4" />
               </button>
@@ -205,7 +245,7 @@ export default function Navbar() {
               <button
                 type="button"
                 onClick={logout}
-                className="btn-outline !min-h-[40px] sm:!min-h-[34px] !py-1 !px-3 !text-xs shrink-0"
+                className="btn-outline !min-h-[36px] sm:!min-h-[34px] !py-1 !px-2.5 sm:!px-3 !text-xs whitespace-nowrap shrink-0"
               >
                 <IconLogOut className="w-3.5 h-3.5" />
                 <span>Sign out</span>
@@ -214,7 +254,7 @@ export default function Navbar() {
           </div>
 
           {/* Row 2: Always-visible horizontal pill navigation strip (375px safe, zero page overflow) */}
-          <nav aria-label="Primary navigation" className="w-full overflow-x-auto no-scrollbar pb-2.5 pt-0.5">
+          <nav ref={navRef} aria-label="Primary navigation" className="w-full overflow-x-auto no-scrollbar pb-2 sm:pb-2.5 pt-0.5">
             <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-soft)] border border-[var(--border)]">
               {links.map((lk) => {
                 const NavIcon = lk.Icon;

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api";
+import { api, getLocalISODate } from "../api";
 import {
   IconAlertTriangle,
   IconArrowUpDown,
@@ -15,7 +15,7 @@ import { Toast } from "../components/Toast";
 import { useCourse } from "../context/CourseContext";
 
 export default function Dashboard() {
-  const { selectedCourseId, selectedCourse, selectCourse } = useCourse();
+  const { courses, offerings, selectedCourseId, selectedCourse, selectCourse } = useCourse();
   const [dash, setDash] = useState(null);
   const [allCoursesDash, setAllCoursesDash] = useState([]);
   const [hodDash, setHodDash] = useState(null);
@@ -29,28 +29,35 @@ export default function Dashboard() {
   const [swapTarget, setSwapTarget] = useState(null);
   const [swapPeriod, setSwapPeriod] = useState(2);
   const [swapReason, setSwapReason] = useState("");
+  const [swapping, setSwapping] = useState(false);
   const [toast, setToast] = useState({ msg: "", type: "success" });
+  const loadSeqRef = useRef(0);
 
   const loadAll = async () => {
+    const reqId = ++loadSeqRef.current;
     setLoading(true);
     try {
-      const todayIso = new Date().toISOString().slice(0, 10);
+      const todayIso = getLocalISODate();
       const [d, allC, hd, t, recs] = await Promise.all([
         selectedCourseId ? api(`/dashboard?course_id=${selectedCourseId}`) : Promise.resolve(null),
         api("/dashboard").catch(() => []),
         api("/hod/dashboard").catch(() => null),
-        api("/me/today").catch(() => ({ date: "", periods: [] })),
+        api(`/me/today?target_date=${todayIso}`).catch(() => ({ date: todayIso, periods: [] })),
         selectedCourseId ? api(`/attendance/records?course_id=${selectedCourseId}&date=${todayIso}`).catch(() => []) : Promise.resolve([]),
       ]);
+      if (reqId !== loadSeqRef.current) return;
       setDash(d);
       setAllCoursesDash(Array.isArray(allC) ? allC : []);
       setHodDash(hd);
-      setToday(t);
+      setToday(t || { date: todayIso, periods: [] });
       setTodayRecords(Array.isArray(recs) ? recs : []);
     } catch (e) {
+      if (reqId !== loadSeqRef.current) return;
       setToast({ msg: e.message, type: "error" });
     } finally {
-      setLoading(false);
+      if (reqId === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -60,17 +67,22 @@ export default function Dashboard() {
 
   const submitSwap = async (e) => {
     e.preventDefault();
-    if (!swapTarget) return;
+    if (!swapTarget || swapping) return;
+    if (!swapReason.trim()) {
+      setToast({ msg: "Enter a reason for the period swap.", type: "error" });
+      return;
+    }
+    setSwapping(true);
     try {
       await api("/schedule-overrides", {
         method: "POST",
         body: {
           slot_id: swapTarget.slot_id,
-          date: swapTarget.date,
+          date: swapTarget.date || getLocalISODate(),
           actual_period: Number(swapPeriod),
           actual_offering_id: swapTarget.offering_id,
           actual_faculty_id: swapTarget.actual_faculty_id,
-          reason: swapReason,
+          reason: swapReason.trim(),
         },
       });
       setToast({ msg: `Moved ${swapTarget.course_code} to Period ${swapPeriod}. Original slot preserved.`, type: "success" });
@@ -79,6 +91,8 @@ export default function Dashboard() {
       loadAll();
     } catch (e2) {
       setToast({ msg: e2.message, type: "error" });
+    } finally {
+      setSwapping(false);
     }
   };
 
@@ -187,17 +201,21 @@ export default function Dashboard() {
           <Link
             key={label}
             to={to}
-            className="editorial-card editorial-card-interactive p-4 space-y-2 min-w-0 block no-underline"
+            className="editorial-card editorial-card-interactive p-4 flex flex-col justify-between gap-2.5 min-w-0 h-full no-underline"
           >
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)] font-medium">
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{label}</span>
-              </span>
-              <span className={`pill ${badge} !text-[10px] tabular-nums`}>{sub}</span>
+            <div className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)] font-medium min-w-0">
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{label}</span>
             </div>
-            <div className="text-2xl sm:text-[28px] font-semibold tracking-tight tabular-nums text-[var(--ink)] leading-none pt-0.5">
-              {val}
+            <div className="space-y-1.5">
+              <div className="text-2xl sm:text-[28px] font-semibold tracking-tight tabular-nums text-[var(--ink)] leading-none">
+                {val}
+              </div>
+              <div>
+                <span className={`pill ${badge} !text-[10px] tabular-nums max-w-full truncate !inline-block`}>
+                  {sub}
+                </span>
+              </div>
             </div>
           </Link>
         ))}
@@ -215,26 +233,28 @@ export default function Dashboard() {
               return (
                 <div
                   key={c.course_id}
-                  className={`editorial-card p-4 space-y-3 min-w-0 ${
+                  className={`editorial-card p-4 h-full flex flex-col justify-between gap-3 min-w-0 ${
                     isActive ? "border-[var(--accent)] ring-2 ring-[var(--accent-soft)]" : ""
                   }`}
                 >
-                  <div className="flex justify-between items-start gap-2">
-                    <div className="min-w-0">
-                      <div className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
-                        {c.course_code} • Sem {c.semester}
+                  <div className="space-y-3 min-w-0">
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="min-w-0">
+                        <div className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
+                          {c.course_code} • Sem {c.semester}
+                        </div>
+                        <div className="font-semibold text-[15px] tracking-tight text-[var(--ink)] truncate mt-0.5">
+                          {c.course_name}
+                        </div>
                       </div>
-                      <div className="font-semibold text-[15px] tracking-tight text-[var(--ink)] truncate mt-0.5">
-                        {c.course_name}
-                      </div>
+                      <span className="pill pill-neutral tabular-nums shrink-0">{c.total_students} stds</span>
                     </div>
-                    <span className="pill pill-neutral tabular-nums shrink-0">{c.total_students} stds</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 tabular-nums">
-                    <span className="pill pill-green">{c.safe} Safe</span>
-                    <span className="pill pill-amber">{c.advisory} Adv</span>
-                    <span className="pill pill-red">{c.critical} Crit</span>
-                    <span className="pill pill-lilac">{c.low_cie} Low CIE</span>
+                    <div className="flex flex-wrap gap-1.5 tabular-nums">
+                      <span className="pill pill-green">{c.safe} Safe</span>
+                      <span className="pill pill-amber">{c.advisory} Adv</span>
+                      <span className="pill pill-red">{c.critical} Crit</span>
+                      <span className="pill pill-lilac">{c.low_cie} Low CIE</span>
+                    </div>
                   </div>
                   <div className="flex flex-wrap gap-2 pt-0.5">
                     <button
@@ -292,7 +312,14 @@ export default function Dashboard() {
           ) : (
             <div className="space-y-2.5">
               {today.periods.map((p) => {
-                const isActiveCourseSlot = !p.course_id || p.course_id === selectedCourseId;
+                const matchedOffering = offerings.find((o) => o.offering_id === p.offering_id);
+                const periodCourseId =
+                  matchedOffering?.course_id ??
+                  courses.find((c) => c.course_code === p.course_code)?.course_id ??
+                  null;
+                const isActiveCourseSlot =
+                  (periodCourseId != null && periodCourseId === selectedCourseId) ||
+                  Boolean(selectedCourse?.course_code && p.course_code === selectedCourse.course_code);
                 const periodMarked = isActiveCourseSlot && todayRecords.some((r) => Number(r.period) === Number(p.period));
                 const periodLocked = isActiveCourseSlot && todayRecords.some((r) => Number(r.period) === Number(p.period) && r.is_locked);
                 return (
@@ -324,7 +351,13 @@ export default function Dashboard() {
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2 shrink-0">
-                    <Link to="/attendance" className="btn-ink !min-h-[34px] !py-1 !px-3 !text-xs">
+                    <Link
+                      to="/attendance"
+                      onClick={() => {
+                        if (periodCourseId) selectCourse(periodCourseId);
+                      }}
+                      className="btn-ink !min-h-[34px] !py-1 !px-3 !text-xs"
+                    >
                       Attend
                     </Link>
                     <button
@@ -332,6 +365,7 @@ export default function Dashboard() {
                       onClick={() => {
                         setSwapTarget(p);
                         setSwapPeriod(p.period === 1 ? 2 : 1);
+                        setSwapReason("");
                       }}
                       className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
                     >
@@ -353,30 +387,57 @@ export default function Dashboard() {
               <div className="font-semibold text-[var(--ink)]">
                 Swap Period {swapTarget.period} ({swapTarget.course_code})
               </div>
-              <div className="grid sm:grid-cols-3 gap-2">
-                <input
-                  type="number"
-                  aria-label="Target period number"
-                  min={1}
-                  max={8}
-                  value={swapPeriod}
-                  onChange={(e) => setSwapPeriod(e.target.value)}
-                  className="field-input tabular-nums"
-                />
-                <input
-                  required
-                  aria-label="Swap reason"
-                  value={swapReason}
-                  onChange={(e) => setSwapReason(e.target.value)}
-                  placeholder="Mandatory swap reason"
-                  className="field-input sm:col-span-2"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="swap-period-input"
+                    className="block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--ink-body)] mb-1"
+                  >
+                    Target Period (1–8)
+                  </label>
+                  <input
+                    id="swap-period-input"
+                    type="number"
+                    aria-label="Target period number"
+                    title="Target period number (1-8)"
+                    min={1}
+                    max={8}
+                    value={swapPeriod}
+                    onChange={(e) => setSwapPeriod(e.target.value)}
+                    className="field-input tabular-nums"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="swap-reason-input"
+                    className="block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--ink-body)] mb-1"
+                  >
+                    Swap Reason
+                  </label>
+                  <input
+                    id="swap-reason-input"
+                    required
+                    aria-label="Swap reason"
+                    value={swapReason}
+                    onChange={(e) => setSwapReason(e.target.value)}
+                    placeholder="Mandatory swap reason"
+                    className="field-input"
+                  />
+                </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="submit" className="btn-primary !min-h-[36px] !py-1 !text-xs">
-                  Confirm Override
+                <button type="submit" disabled={swapping} className="btn-primary !min-h-[36px] !py-1 !text-xs">
+                  {swapping ? "Saving..." : "Confirm Override"}
                 </button>
-                <button type="button" onClick={() => setSwapTarget(null)} className="btn-outline !min-h-[36px] !py-1 !text-xs">
+                <button
+                  type="button"
+                  disabled={swapping}
+                  onClick={() => {
+                    setSwapTarget(null);
+                    setSwapReason("");
+                  }}
+                  className="btn-outline !min-h-[36px] !py-1 !text-xs"
+                >
                   Cancel
                 </button>
               </div>
@@ -501,7 +562,7 @@ export default function Dashboard() {
                           />
                         </div>
                         <span className="font-mono text-xs tabular-nums w-12 text-right">
-                          {s.attendance_pct ?? "—"}%
+                          {s.attendance_pct !== null && s.attendance_pct !== undefined ? `${s.attendance_pct}%` : "—"}
                         </span>
                       </div>
                     </td>

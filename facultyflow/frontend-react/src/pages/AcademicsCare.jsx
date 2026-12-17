@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import {
   ArcElement,
   CategoryScale,
@@ -11,7 +12,7 @@ import {
   Tooltip,
 } from "chart.js";
 import { Doughnut, Line } from "react-chartjs-2";
-import { api, downloadBlob, downloadErrorsCsv } from "../api";
+import { api, downloadBlob, downloadErrorsCsv, getLocalISODate } from "../api";
 import {
   IconCheck,
   IconDownload,
@@ -39,6 +40,7 @@ function calcClassesNeeded(attended, total, target = 75) {
 }
 
 export default function AcademicsCare({ defaultTab = "marks" }) {
+  const location = useLocation();
   const { selectedCourseId, selectedOffering, selectedCourse } = useCourse();
   const { resolvedTheme, getChartColors } = useTheme();
   const [tab, setTab] = useState(defaultTab);
@@ -56,7 +58,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
   const [assessment, setAssessment] = useState(null);
   const [title, setTitle] = useState("CIE-2");
   const [maxMarks, setMaxMarks] = useState(50);
-  const [date] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date] = useState(() => getLocalISODate());
   const [marksFile, setMarksFile] = useState(null);
   const [marksPhotoUrl, setMarksPhotoUrl] = useState(null);
   const [rawMarks, setRawMarks] = useState("");
@@ -75,7 +77,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
   const [invTarget, setInvTarget] = useState(null);
   const [invAction, setInvAction] = useState("Mentor meeting + remedial revision");
   const [invAssignee, setInvAssignee] = useState("Class Mentor");
-  const [invDue, setInvDue] = useState(() => new Date().toISOString().slice(0, 10));
+  const [invDue, setInvDue] = useState(() => getLocalISODate());
 
   // Outreach
   const [selectedIds, setSelectedIds] = useState([]);
@@ -95,9 +97,29 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
   const [examYear, setExamYear] = useState(2025);
   const [resFile, setResFile] = useState(null);
 
+  const loadSeqRef = useRef(0);
+  const marksFileInputRef = useRef(null);
+  const resFileInputRef = useRef(null);
+
   useEffect(() => {
     setTab(defaultTab);
-  }, [defaultTab]);
+  }, [defaultTab, location.pathname, location.key]);
+
+  useEffect(() => {
+    setAssessment(null);
+    setWaStudentId("");
+    setMarksPreview(null);
+    setMarksSheetPreview(null);
+    setMarksResolutions({});
+    setEditCell(null);
+    setEditingAdv(null);
+    setInvTarget(null);
+    setSelectedIds([]);
+    setDraft(null);
+    setSendResult(null);
+    setBatchScores({});
+    setBatchAbsent({});
+  }, [selectedCourseId]);
 
   useEffect(() => {
     if (marksFile && marksFile.type?.startsWith("image/")) {
@@ -110,6 +132,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
 
   const loadAll = async () => {
     if (!selectedCourseId) return;
+    const seq = ++loadSeqRef.current;
     const [mtx, aud, assList, defs, sum, tr, advs, invs, waList, resList] = await Promise.all([
       api(`/courses/${selectedCourseId}/marks`).catch(() => ({ assessments: [], class_average: null, rows: [] })),
       api(`/courses/${selectedCourseId}/marks/audit`).catch(() => []),
@@ -122,17 +145,26 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
       api(`/courses/${selectedCourseId}/whatsapp`).catch(() => []),
       api("/resources").catch(() => []),
     ]);
+    if (seq !== loadSeqRef.current) return;
     setMatrix(mtx || { assessments: [], class_average: null, rows: [] });
     setMarkAudit(aud || []);
     setAssessments(assList || []);
-    if (assList?.length && !assessment) setAssessment(assList[0]);
+    setAssessment((prev) =>
+      prev && (assList || []).some((a) => a.assessment_id === prev.assessment_id) ? prev : assList?.[0] || null
+    );
     setFlagged(defs || []);
     setSummary(sum || []);
     setTrend(tr || { labels: [], values: [] });
     setAdvisories(advs || []);
     setInterventions(invs || []);
     setWaQueue(waList || []);
-    if (defs?.length && !waStudentId) setWaStudentId(String(defs[0].student_id));
+    setWaStudentId((prev) =>
+      prev && (defs || []).some((d) => String(d.student_id) === prev)
+        ? prev
+        : defs?.length
+        ? String(defs[0].student_id)
+        : ""
+    );
     setResources(resList || []);
   };
 
@@ -142,6 +174,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
 
   const handleSaveBatch = async (e) => {
     e.preventDefault();
+    if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
     try {
       const recs = matrix.rows
         .filter((r) => batchAbsent[r.student_id] || (batchScores[r.student_id] !== undefined && batchScores[r.student_id] !== ""))
@@ -204,18 +237,34 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
   const submitCellChange = async (e) => {
     e.preventDefault();
     if (!editCell) return;
+    const reason = String(editCell.reason || "").trim();
+    if (reason.length < 2) {
+      return setToast({ msg: "Reason must be at least 2 characters.", type: "error" });
+    }
+    const rawVal = String(editCell.value ?? "").trim();
     try {
       if (editCell.locked) {
+        const numericVal = Number(rawVal);
+        if (!rawVal || !Number.isFinite(numericVal) || numericVal < 0) {
+          return setToast({
+            msg: "Enter a valid non-negative numeric mark for a locked correction request.",
+            type: "error",
+          });
+        }
         await api(`/marks/${editCell.markId}/correction-request`, {
           method: "POST",
-          body: { requested_marks: Number(editCell.value), reason: editCell.reason },
+          body: { requested_marks: numericVal, reason },
         });
         setToast({ msg: `Correction request submitted to HOD for ${editCell.usn}.`, type: "success" });
       } else {
-        const isAb = String(editCell.value).trim().toUpperCase() === "AB";
+        const isAb = rawVal.toUpperCase() === "AB";
+        const numericVal = Number(rawVal);
+        if (!isAb && (!rawVal || !Number.isFinite(numericVal) || numericVal < 0)) {
+          return setToast({ msg: "Enter a valid non-negative score or AB.", type: "error" });
+        }
         await api(`/marks/${editCell.markId}`, {
           method: "PATCH",
-          body: { marks_obtained: isAb ? null : Number(editCell.value), is_absent: isAb, reason: editCell.reason },
+          body: { marks_obtained: isAb ? null : numericVal, is_absent: isAb, reason },
         });
         setToast({ msg: `Updated mark for ${editCell.usn}.`, type: "success" });
       }
@@ -438,7 +487,13 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => downloadBlob("/marks/template", "marks_template.csv")}
+                  onClick={async () => {
+                    try {
+                      await downloadBlob("/marks/template", "marks_template.csv");
+                    } catch (err) {
+                      setToast({ msg: err.message || "Failed to download template.", type: "error" });
+                    }
+                  }}
                   className="inline-flex items-center gap-1 text-[var(--accent)] font-semibold hover:underline shrink-0"
                 >
                   <IconDownload className="w-3.5 h-3.5" />
@@ -476,11 +531,11 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                     ))}
                   </div>
                 )}
-                <form onSubmit={handleCreateAssessment} className="grid grid-cols-12 gap-1.5">
+                <form onSubmit={handleCreateAssessment} className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
                   <input
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    className="field-input col-span-5 !min-h-[34px] !py-1 text-xs"
+                    className="field-input sm:col-span-5 !min-h-[34px] !py-1 text-xs"
                     placeholder="CIE-2"
                     required
                   />
@@ -489,11 +544,11 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                     min={1}
                     value={maxMarks}
                     onChange={(e) => setMaxMarks(e.target.value)}
-                    className="field-input col-span-3 !min-h-[34px] !py-1 text-xs font-mono tabular-nums"
+                    className="field-input sm:col-span-3 !min-h-[34px] !py-1 text-xs font-mono tabular-nums"
                     placeholder="Max"
                     required
                   />
-                  <button type="submit" className="btn-outline col-span-4 !min-h-[34px] !py-1 !text-[11px]">
+                  <button type="submit" className="btn-outline sm:col-span-4 !min-h-[34px] !py-1 !text-[11px]">
                     New Draft
                   </button>
                 </form>
@@ -501,6 +556,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
 
               <label className="block border border-dashed border-[var(--border-strong)] rounded-xl p-4 text-center cursor-pointer hover:bg-[var(--bg-soft)] transition-colors">
                 <input
+                  ref={marksFileInputRef}
                   type="file"
                   accept=".csv,.xlsx,.txt,.png,.jpg,.jpeg,.webp"
                   onChange={(e) => {
@@ -544,6 +600,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                   type="button"
                   onClick={() => {
                     setMarksFile(null);
+                    if (marksFileInputRef.current) marksFileInputRef.current.value = "";
                     setRawMarks("001 44\n002 39\n003\n004 A");
                     setShowMarksPaste(true);
                   }}
@@ -575,6 +632,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                 <button
                   type="button"
                   onClick={async () => {
+                    if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
                     if (!marksFile) return setToast({ msg: "Select a CSV or Excel sheet with assessment column first.", type: "error" });
                     const fd = new FormData();
                     fd.append("file", marksFile);
@@ -722,6 +780,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                     });
                     setMarksPreview(null);
                     setMarksFile(null);
+                    if (marksFileInputRef.current) marksFileInputRef.current.value = "";
                     setRawMarks("");
                     loadAll();
                   } catch (e2) {
@@ -757,13 +816,20 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                     type="button"
                     disabled={!marksSheetPreview.valid_rows}
                     onClick={async () => {
-                      const res = await api(`/marks/commit?course_id=${selectedCourseId}`, {
-                        method: "POST",
-                        body: marksSheetPreview.valid_records,
-                      });
-                      setToast({ msg: `Committed ${res.imported} new, ${res.updated} updated marks.`, type: "success" });
-                      setMarksSheetPreview(null);
-                      loadAll();
+                      if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
+                      try {
+                        const res = await api(`/marks/commit?course_id=${selectedCourseId}`, {
+                          method: "POST",
+                          body: marksSheetPreview.valid_records,
+                        });
+                        setToast({ msg: `Committed ${res.imported} new, ${res.updated} updated marks.`, type: "success" });
+                        setMarksSheetPreview(null);
+                        setMarksFile(null);
+                        if (marksFileInputRef.current) marksFileInputRef.current.value = "";
+                        loadAll();
+                      } catch (e2) {
+                        setToast({ msg: e2.message || "Failed to commit marks sheet.", type: "error" });
+                      }
                     }}
                     className="btn-ink !min-h-[32px] !py-1 !px-3"
                   >
@@ -1006,7 +1072,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
       {tab === "advisories" && (
         <div className="space-y-5">
           <div className="grid lg:grid-cols-2 gap-5">
-            <div className="editorial-card p-5 flex items-center justify-between gap-4">
+            <div className="editorial-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="text-xs space-y-2 min-w-0">
                 <div className="text-[17px] font-semibold tracking-tight text-[var(--ink)]">
                   Cohort Distribution
@@ -1106,13 +1172,20 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await api(`/advisories/${editingAdv.advisory_id}/approve`, {
-                  method: "POST",
-                  body: { final_message: editingAdv.text },
-                });
-                setToast({ msg: `Approved advisory for ${editingAdv.usn}. Visible to student.`, type: "success" });
-                setEditingAdv(null);
-                loadAll();
+                if (!String(editingAdv.text || "").trim()) {
+                  return setToast({ msg: "Advisory message cannot be empty.", type: "error" });
+                }
+                try {
+                  await api(`/advisories/${editingAdv.advisory_id}/approve`, {
+                    method: "POST",
+                    body: { final_message: editingAdv.text },
+                  });
+                  setToast({ msg: `Approved advisory for ${editingAdv.usn}. Visible to student.`, type: "success" });
+                  setEditingAdv(null);
+                  loadAll();
+                } catch (err) {
+                  setToast({ msg: err.message || "Failed to approve advisory.", type: "error" });
+                }
               }}
               className="editorial-card p-5 border-[var(--accent)]/35 bg-[var(--accent-soft)] space-y-3 text-xs"
             >
@@ -1140,21 +1213,26 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await api("/interventions", {
-                  method: "POST",
-                  body: {
-                    student_id: invTarget.student_id,
-                    course_id: selectedCourseId,
-                    issue: (invTarget.reasons || ["Risk"]).join("; ").slice(0, 200),
-                    risk_level: invTarget.risk_level || "Yellow",
-                    action: invAction,
-                    assigned_to: invAssignee,
-                    due_date: invDue,
-                  },
-                });
-                setToast({ msg: `Assigned mentor follow-up for ${invTarget.usn}.`, type: "success" });
-                setInvTarget(null);
-                loadAll();
+                if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
+                try {
+                  await api("/interventions", {
+                    method: "POST",
+                    body: {
+                      student_id: invTarget.student_id,
+                      course_id: selectedCourseId,
+                      issue: (invTarget.reasons || ["Risk"]).join("; ").slice(0, 200),
+                      risk_level: invTarget.risk_level || "Yellow",
+                      action: invAction,
+                      assigned_to: invAssignee,
+                      due_date: invDue,
+                    },
+                  });
+                  setToast({ msg: `Assigned mentor follow-up for ${invTarget.usn}.`, type: "success" });
+                  setInvTarget(null);
+                  loadAll();
+                } catch (err) {
+                  setToast({ msg: err.message || "Failed to create intervention.", type: "error" });
+                }
               }}
               className="editorial-card p-5 bg-[var(--bg-soft)] space-y-3 text-xs"
             >
@@ -1226,17 +1304,22 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                             <button
                               type="button"
                               onClick={async () => {
-                                const r = await api("/advisories/generate", {
-                                  method: "POST",
-                                  body: { student_id: f.student_id, course_id: selectedCourseId },
-                                });
-                                setEditingAdv({
-                                  advisory_id: r.advisory_id,
-                                  usn: f.usn,
-                                  name: f.name,
-                                  text: r.ai_draft,
-                                });
-                                loadAll();
+                                if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
+                                try {
+                                  const r = await api("/advisories/generate", {
+                                    method: "POST",
+                                    body: { student_id: f.student_id, course_id: selectedCourseId },
+                                  });
+                                  setEditingAdv({
+                                    advisory_id: r.advisory_id,
+                                    usn: f.usn,
+                                    name: f.name,
+                                    text: r.ai_draft,
+                                  });
+                                  loadAll();
+                                } catch (err) {
+                                  setToast({ msg: err.message || "Failed to generate advisory draft.", type: "error" });
+                                }
                               }}
                               className="btn-outline !min-h-[30px] !py-1 !px-2.5 !text-[11px]"
                             >
@@ -1284,12 +1367,17 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                     <select
                       aria-label={`Intervention status for ${inv.usn}`}
                       value={inv.status}
-                      onChange={(e) =>
-                        api(`/interventions/${inv.intervention_id}`, {
-                          method: "PATCH",
-                          body: { status: e.target.value },
-                        }).then(loadAll)
-                      }
+                      onChange={async (e) => {
+                        try {
+                          await api(`/interventions/${inv.intervention_id}`, {
+                            method: "PATCH",
+                            body: { status: e.target.value },
+                          });
+                          loadAll();
+                        } catch (err) {
+                          setToast({ msg: err.message || "Failed to update status.", type: "error" });
+                        }
+                      }}
                       className="field-select !min-h-[34px] !py-1"
                     >
                       {["Pending", "In Progress", "Completed"].map((s) => (
@@ -1299,12 +1387,17 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                     <select
                       aria-label={`Intervention outcome for ${inv.usn}`}
                       value={inv.outcome || "Pending"}
-                      onChange={(e) =>
-                        api(`/interventions/${inv.intervention_id}`, {
-                          method: "PATCH",
-                          body: { outcome: e.target.value },
-                        }).then(loadAll)
-                      }
+                      onChange={async (e) => {
+                        try {
+                          await api(`/interventions/${inv.intervention_id}`, {
+                            method: "PATCH",
+                            body: { outcome: e.target.value },
+                          });
+                          loadAll();
+                        } catch (err) {
+                          setToast({ msg: err.message || "Failed to update outcome.", type: "error" });
+                        }
+                      }}
                       className="field-select !min-h-[34px] !py-1"
                     >
                       {["Pending", "Attendance improved", "No improvement", "Escalated"].map((o) => (
@@ -1476,9 +1569,13 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                   type="button"
                   disabled={!draft.previews?.length}
                   onClick={async () => {
-                    const res = await api(`/messages/drafts/${draft.campaign_id}/approve-send`, { method: "POST" });
-                    setSendResult(res);
-                    setToast({ msg: `Dispatched (${res.mode})`, type: "success" });
+                    try {
+                      const res = await api(`/messages/drafts/${draft.campaign_id}/approve-send`, { method: "POST" });
+                      setSendResult(res);
+                      setToast({ msg: `Dispatched (${res.mode})`, type: "success" });
+                    } catch (err) {
+                      setToast({ msg: err.message || "Failed to send campaign.", type: "error" });
+                    }
                   }}
                   className="btn-ink w-full"
                 >
@@ -1495,11 +1592,15 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                     <button
                       type="button"
                       onClick={async () => {
-                        const r = await api(`/messages/deliveries/${d.delivery_id}/retry`, { method: "POST" });
-                        setToast({
-                          msg: r.retried ? `Retried #${d.delivery_id}` : `Already ${r.status}`,
-                          type: "success",
-                        });
+                        try {
+                          const r = await api(`/messages/deliveries/${d.delivery_id}/retry`, { method: "POST" });
+                          setToast({
+                            msg: r.retried ? `Retried #${d.delivery_id}` : `Already ${r.status}`,
+                            type: "success",
+                          });
+                        } catch (err) {
+                          setToast({ msg: err.message || "Retry failed.", type: "error" });
+                        }
                       }}
                       className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[10px]"
                     >
@@ -1519,14 +1620,19 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                 <button
                   type="button"
                   onClick={async () => {
+                    if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
                     const sid = Number(waStudentId || flagged[0]?.student_id);
                     if (!sid) return setToast({ msg: "Select or have a flagged student first.", type: "error" });
-                    await api("/whatsapp/draft", {
-                      method: "POST",
-                      body: { student_id: sid, course_id: selectedCourseId },
-                    });
-                    setToast({ msg: "Queued simulated WhatsApp draft.", type: "success" });
-                    loadAll();
+                    try {
+                      await api("/whatsapp/draft", {
+                        method: "POST",
+                        body: { student_id: sid, course_id: selectedCourseId },
+                      });
+                      setToast({ msg: "Queued simulated WhatsApp draft.", type: "success" });
+                      loadAll();
+                    } catch (err) {
+                      setToast({ msg: err.message || "Failed to queue WhatsApp draft.", type: "error" });
+                    }
                   }}
                   className="btn-outline !min-h-[30px] !py-0.5 !px-3"
                 >
@@ -1548,7 +1654,11 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                       {w.status === "Draft" && (
                         <button
                           type="button"
-                          onClick={() => api(`/whatsapp/${w.message_id}/approve`, { method: "POST" }).then(loadAll)}
+                          onClick={() =>
+                            api(`/whatsapp/${w.message_id}/approve`, { method: "POST" })
+                              .then(loadAll)
+                              .catch((e) => setToast({ msg: e.message || "Failed to approve.", type: "error" }))
+                          }
                           className="btn-ink !min-h-[26px] !py-0.5 !px-2.5 !text-[10px]"
                         >
                           Approve
@@ -1570,7 +1680,11 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                       {w.parent_opt_in && (
                         <button
                           type="button"
-                          onClick={() => api(`/whatsapp/${w.message_id}/opt-out`, { method: "POST" }).then(loadAll)}
+                          onClick={() =>
+                            api(`/whatsapp/${w.message_id}/opt-out`, { method: "POST" })
+                              .then(loadAll)
+                              .catch((e) => setToast({ msg: e.message || "Failed to opt-out.", type: "error" }))
+                          }
                           className="btn-outline !min-h-[26px] !py-0.5 !px-2.5 !text-[10px]"
                         >
                           Opt-Out
@@ -1591,7 +1705,9 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!selectedOffering || !resFile) return;
+              if (!selectedOffering || !resFile) {
+                return setToast({ msg: "Select an offering and resource file first.", type: "error" });
+              }
               const fd = new FormData();
               fd.append("offering_id", String(selectedOffering.offering_id));
               fd.append("semester", String(selectedCourse?.semester || 3));
@@ -1600,11 +1716,16 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
               fd.append("title", resTitle);
               if (resType === "question_paper") fd.append("exam_year", String(examYear));
               fd.append("file", resFile);
-              await api("/resources", { method: "POST", body: fd });
-              setResTitle("");
-              setResFile(null);
-              setToast({ msg: "Resource published.", type: "success" });
-              loadAll();
+              try {
+                await api("/resources", { method: "POST", body: fd });
+                setResTitle("");
+                setResFile(null);
+                if (resFileInputRef.current) resFileInputRef.current.value = "";
+                setToast({ msg: "Resource published.", type: "success" });
+                loadAll();
+              } catch (err) {
+                setToast({ msg: err.message || "Failed to publish resource.", type: "error" });
+              }
             }}
             className="editorial-card p-5 space-y-3 min-w-0"
           >
@@ -1644,6 +1765,7 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
               )}
             </div>
             <input
+              ref={resFileInputRef}
               type="file"
               accept=".pdf,.txt,.md,.csv"
               onChange={(e) => setResFile(e.target.files?.[0] || null)}
@@ -1671,7 +1793,13 @@ export default function AcademicsCare({ defaultTab = "marks" }) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}.pdf`)}
+                    onClick={async () => {
+                      try {
+                        await downloadBlob(`/resources/${r.resource_id}/download`, `${r.title}.pdf`);
+                      } catch (err) {
+                        setToast({ msg: err.message || "Failed to download resource.", type: "error" });
+                      }
+                    }}
                     className="btn-outline !min-h-[32px] !py-1 !px-3 shrink-0"
                   >
                     <IconDownload className="w-3.5 h-3.5" />

@@ -11,6 +11,7 @@ import {
   IconSun,
 } from "../components/Icons";
 import { Toast } from "../components/Toast";
+import Footer from "../components/Footer";
 import { useCourse } from "../context/CourseContext";
 import { useTheme } from "../context/ThemeContext";
 
@@ -34,6 +35,7 @@ export default function Login() {
   const [mode, setMode] = useState("signin"); // signin | invite | forgot
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [invitePassword, setInvitePassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [token, setToken] = useState("");
   const [reason, setReason] = useState("");
@@ -41,9 +43,16 @@ export default function Login() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  const resetSecondaryFields = () => {
+    setToken("");
+    setReason("");
+    setInvitePassword("");
+  };
+
   const handleSignIn = async (e) => {
     e.preventDefault();
     setError("");
+    resetSecondaryFields();
     setLoading(true);
     try {
       const res = await api("/auth/login", { method: "POST", body: { email, password } });
@@ -62,9 +71,14 @@ export default function Login() {
     setError("");
     setLoading(true);
     try {
-      const res = await api("/invitations/accept", { method: "POST", body: { token, password } });
+      const res = await api("/invitations/accept", {
+        method: "POST",
+        body: { token, password: invitePassword },
+      });
       setToast({ msg: `Activated ${res.email} (${res.role}). Sign in now.`, type: "success" });
       setEmail(res.email);
+      setPassword("");
+      resetSecondaryFields();
       setMode("signin");
     } catch (err) {
       setError(err.message);
@@ -80,6 +94,7 @@ export default function Login() {
     try {
       await api("/auth/forgot-password", { method: "POST", body: { email, reason } });
       setToast({ msg: "Password reset queued for HOD approval.", type: "success" });
+      resetSecondaryFields();
       setMode("signin");
     } catch (err) {
       setError(err.message);
@@ -217,11 +232,14 @@ export default function Login() {
                     setMode("signin");
                     setEmail(acc.email);
                     setPassword(acc.pw);
+                    resetSecondaryFields();
                     setError("");
                   }}
                   className="editorial-card editorial-card-interactive p-3.5 text-left min-w-0"
                 >
-                  <span className={`pill ${acc.badge} !text-[10px] mb-1.5`}>{acc.role}</span>
+                  <span className={`pill ${acc.badge} !text-[10px] mb-1.5 !inline-block truncate max-w-full`}>
+                    {acc.role}
+                  </span>
                   <div className="font-semibold text-[13px] text-[var(--ink)] truncate">{acc.label}</div>
                   <div className="font-mono text-[10.5px] text-[var(--muted)] truncate mt-0.5">{acc.email}</div>
                 </button>
@@ -267,6 +285,7 @@ export default function Login() {
                 aria-selected={mode === t.id}
                 onClick={() => {
                   setMode(t.id);
+                  resetSecondaryFields();
                   setError("");
                 }}
                 className={`flex-1 min-h-[40px] sm:min-h-[34px] py-2 px-2 sm:px-2.5 rounded-full transition-all border whitespace-nowrap inline-flex items-center justify-center ${
@@ -364,8 +383,9 @@ export default function Login() {
                   type="password"
                   required
                   minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                  value={invitePassword}
+                  onChange={(e) => setInvitePassword(e.target.value)}
                   className="field-input min-h-[44px]"
                 />
               </div>
@@ -411,6 +431,7 @@ export default function Login() {
           )}
         </div>
       </main>
+      <Footer />
     </div>
   );
 }

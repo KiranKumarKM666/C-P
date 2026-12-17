@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { api, downloadBlob, getUser } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { api, downloadBlob, getLocalISODate, getUser } from "../api";
 import {
   IconCheckCircle,
   IconChevronRight,
@@ -35,6 +35,7 @@ const QUEUES = [
 ];
 
 export default function Governance({ defaultTab = "roster" }) {
+  const location = useLocation();
   const user = getUser();
   const isHod = user?.role === "admin";
   const { selectedCourseId, selectedCourse, offerings, courses, selectCourse, refreshCourses } = useCourse();
@@ -82,21 +83,49 @@ export default function Governance({ defaultTab = "roster" }) {
   const [uRole, setURole] = useState("faculty");
   const [uPass, setUPass] = useState("faculty123");
   const [editingUser, setEditingUser] = useState(null);
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState(null);
+  const [deletingUserId, setDeletingUserId] = useState(null);
   const [resetRequests, setResetRequests] = useState([]);
+  const [resettingReqId, setResettingReqId] = useState(null);
+  const [resetPassword, setResetPassword] = useState("student123");
+  const [resolvingResetId, setResolvingResetId] = useState(null);
   const [delFacultyId, setDelFacultyId] = useState("");
   const [delOfferingId, setDelOfferingId] = useState("");
   const [delReason, setDelReason] = useState("");
 
+  const loadSeqRef = useRef(0);
+  const rosterFileInputRef = useRef(null);
+
   useEffect(() => {
     if (!isHod && (defaultTab === "inbox" || defaultTab === "settings")) setTab("roster");
     else setTab(defaultTab);
-  }, [defaultTab, isHod]);
+  }, [defaultTab, isHod, location.pathname, location.key]);
+
+  useEffect(() => {
+    setGuardianStudentId("");
+    setEditing(null);
+    setConfirmRemoveId(null);
+    setUsn("");
+    setName("");
+    setEmail("");
+  }, [selectedCourseId]);
 
   const loadAll = async () => {
+    const seq = ++loadSeqRef.current;
     if (selectedCourseId) {
       const stus = await api(`/courses/${selectedCourseId}/students`).catch(() => []);
+      if (seq !== loadSeqRef.current) return;
       setStudents(stus || []);
-      if (stus?.length && !guardianStudentId) setGuardianStudentId(String(stus[0].student_id));
+      setGuardianStudentId((prev) =>
+        prev && (stus || []).some((s) => String(s.student_id) === prev)
+          ? prev
+          : stus?.length
+          ? String(stus[0].student_id)
+          : ""
+      );
+    } else {
+      setStudents([]);
+      setGuardianStudentId("");
     }
     if (isHod) {
       const [ib, cmps, pols, us, pwr, st] = await Promise.all([
@@ -107,18 +136,36 @@ export default function Governance({ defaultTab = "roster" }) {
         api("/auth/password-requests").catch(() => []),
         api("/settings").catch(() => null),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setInbox(ib?.queues || {});
       setComplaints(cmps || []);
       setPolicies(pols || []);
-      setUsers(us || []);
+      const allUsers = us || [];
+      setUsers(allUsers);
       setResetRequests(pwr || []);
       if (st) setSettings(st);
-      const facs = (us || []).filter((u) => u.role === "faculty");
+      const facs = allUsers.filter((u) => u.role === "faculty");
+      const nonStudents = allUsers.filter((u) => u.role !== "student");
       if (facs.length) {
-        if (!delFacultyId) setDelFacultyId(String(facs[0].user_id));
-        if (!cFac) setCFac(String(facs[0].user_id));
+        setDelFacultyId((prev) =>
+          prev && facs.some((f) => String(f.user_id) === prev) ? prev : String(facs[0].user_id)
+        );
       }
-      if (offerings.length && !delOfferingId) setDelOfferingId(String(offerings[0].offering_id));
+      const fallbackCourseFac = facs[0] || nonStudents[0] || null;
+      if (fallbackCourseFac) {
+        setCFac((prev) =>
+          prev && nonStudents.some((f) => String(f.user_id) === prev)
+            ? prev
+            : String(fallbackCourseFac.user_id)
+        );
+      }
+      if (offerings.length) {
+        setDelOfferingId((prev) =>
+          prev && offerings.some((o) => String(o.offering_id) === prev)
+            ? prev
+            : String(offerings[0].offering_id)
+        );
+      }
     }
   };
 
@@ -145,6 +192,10 @@ export default function Governance({ defaultTab = "roster" }) {
   };
 
   const handleDownloadReport = async (key, url, filename) => {
+    if (!selectedCourseId) {
+      setToast({ msg: "Select a course first.", type: "error" });
+      return;
+    }
     if (dateFrom && dateTo && dateFrom > dateTo) {
       setToast({ msg: "Start date cannot be after end date.", type: "error" });
       return;
@@ -186,30 +237,32 @@ export default function Governance({ defaultTab = "roster" }) {
           </p>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Governance sections"
-          className="inline-flex flex-wrap gap-1 p-1 rounded-2xl sm:rounded-full bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium max-w-full"
-        >
-          {tabs.map((t) => {
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(t.id)}
-                className={`px-3.5 py-1.5 rounded-full transition-all border ${
-                  active
-                    ? "bg-[var(--bg-surface)] text-[var(--ink)] border-[var(--border)] shadow-sm font-semibold"
-                    : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
+        <div className="max-w-full overflow-x-auto no-scrollbar">
+          <div
+            role="tablist"
+            aria-label="Governance sections"
+            className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium"
+          >
+            {tabs.map((t) => {
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(t.id)}
+                  className={`px-3.5 py-1.5 rounded-full whitespace-nowrap transition-all border ${
+                    active
+                      ? "bg-[var(--bg-surface)] text-[var(--ink)] border-[var(--border)] shadow-sm font-semibold"
+                      : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -250,6 +303,7 @@ export default function Governance({ defaultTab = "roster" }) {
               <button
                 type="button"
                 onClick={async () => {
+                  if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
                   try {
                     const res = await api(`/courses/${selectedCourseId}/students/demo`, { method: "POST" });
                     setToast({
@@ -383,21 +437,33 @@ export default function Governance({ defaultTab = "roster" }) {
                     })}
                     {filtered.length === 0 && (
                       <tr>
-                        <td colSpan={4} className="text-center text-[var(--muted)] py-8 space-y-2.5">
-                          <div>No students matched or enrolled in this course yet.</div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const res = await api(`/courses/${selectedCourseId}/students/demo`, { method: "POST" });
-                              setToast({ msg: `Added ${res.added} demo students.`, type: "success" });
-                              await refreshCourses();
-                              loadAll();
-                            }}
-                            className="btn-primary !min-h-[34px] !py-1 !px-4 !text-xs"
-                          >
-                            <IconPlus className="w-3.5 h-3.5" />
-                            <span>Load Demo Student List (15)</span>
-                          </button>
+                        <td colSpan={4} className="text-center text-[var(--muted)] py-8">
+                          <div className="space-y-2.5">
+                            <div>No students matched or enrolled in this course yet.</div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
+                                try {
+                                  const res = await api(`/courses/${selectedCourseId}/students/demo`, { method: "POST" });
+                                  setToast({
+                                    msg: res.added
+                                      ? `Added ${res.added} demo students.`
+                                      : "All 15 demo students are already enrolled in this course.",
+                                    type: "success",
+                                  });
+                                  await refreshCourses();
+                                  loadAll();
+                                } catch (err) {
+                                  setToast({ msg: err.message || "Failed to load demo students.", type: "error" });
+                                }
+                              }}
+                              className="btn-primary !min-h-[34px] !py-1 !px-4 !text-xs"
+                            >
+                              <IconPlus className="w-3.5 h-3.5" />
+                              <span>Load Demo Student List (15)</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     )}
@@ -411,6 +477,7 @@ export default function Governance({ defaultTab = "roster" }) {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
                   try {
                     if (editing) {
                       await api(`/courses/${selectedCourseId}/students/${editing.student_id}`, {
@@ -506,6 +573,7 @@ export default function Governance({ defaultTab = "roster" }) {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  if (!selectedCourseId) return setToast({ msg: "Select a course first.", type: "error" });
                   if (!uploadFile) return;
                   const fd = new FormData();
                   fd.append("file", uploadFile);
@@ -519,6 +587,7 @@ export default function Governance({ defaultTab = "roster" }) {
                   if (res) {
                     setToast({ msg: `Uploaded ${res.imported ?? res.created ?? 0} students.`, type: "success" });
                     setUploadFile(null);
+                    if (rosterFileInputRef.current) rosterFileInputRef.current.value = "";
                     await refreshCourses();
                     loadAll();
                   }
@@ -529,7 +598,13 @@ export default function Governance({ defaultTab = "roster" }) {
                   <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ink)]">Bulk Roster Upload</h3>
                   <button
                     type="button"
-                    onClick={() => downloadBlob("/templates/students", "students_template.csv")}
+                    onClick={async () => {
+                      try {
+                        await downloadBlob("/templates/students", "students_template.csv");
+                      } catch (err) {
+                        setToast({ msg: err.message || "Failed to download template.", type: "error" });
+                      }
+                    }}
                     className="inline-flex items-center gap-1 text-[var(--accent)] font-semibold hover:underline"
                   >
                     <IconDownload className="w-3.5 h-3.5" />
@@ -540,6 +615,7 @@ export default function Governance({ defaultTab = "roster" }) {
                   Upload class list with columns: <code className="font-mono text-[var(--ink-body)]">usn, name, email</code>
                 </p>
                 <input
+                  ref={rosterFileInputRef}
                   type="file"
                   accept=".csv,.xlsx"
                   onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
@@ -554,19 +630,26 @@ export default function Governance({ defaultTab = "roster" }) {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  await api("/guardian-links", {
-                    method: "POST",
-                    body: {
-                      student_id: Number(guardianStudentId),
-                      guardian_name: gName,
-                      phone: gPhone,
-                      verified: true,
-                      opt_in: optIn,
-                      allow_marks: allowMarks,
-                    },
-                  });
-                  setGName("");
-                  setToast({ msg: "Saved verified guardian consent.", type: "success" });
+                  if (!guardianStudentId) {
+                    return setToast({ msg: "Select an enrolled student first.", type: "error" });
+                  }
+                  try {
+                    await api("/guardian-links", {
+                      method: "POST",
+                      body: {
+                        student_id: Number(guardianStudentId),
+                        guardian_name: gName,
+                        phone: gPhone,
+                        verified: true,
+                        opt_in: optIn,
+                        allow_marks: allowMarks,
+                      },
+                    });
+                    setGName("");
+                    setToast({ msg: "Saved verified guardian consent.", type: "success" });
+                  } catch (err) {
+                    setToast({ msg: err.message || "Failed to save guardian consent.", type: "error" });
+                  }
                 }}
                 className="editorial-card p-5 space-y-3"
               >
@@ -815,10 +898,14 @@ export default function Governance({ defaultTab = "roster" }) {
                       <button
                         type="button"
                         onClick={async () => {
+                          const body = (replyText[c.complaint_id] || "").trim();
+                          if (!body) {
+                            return setToast({ msg: "Enter a reply message first.", type: "error" });
+                          }
                           try {
                             await api(`/complaints/${c.complaint_id}/replies`, {
                               method: "POST",
-                              body: { body: replyText[c.complaint_id] },
+                              body: { body },
                             });
                             setReplyText({ ...replyText, [c.complaint_id]: "" });
                             setToast({ msg: "Reply sent.", type: "success" });
@@ -852,30 +939,39 @@ export default function Governance({ defaultTab = "roster" }) {
                       <>
                         <button
                           type="button"
-                          onClick={() =>
-                            api(`/enrollment-requests/${it.id}/decision`, {
-                              method: "POST",
-                              body: { decision: "approve" },
-                            }).then((r) => {
+                          onClick={async () => {
+                            try {
+                              const r = await api(`/enrollment-requests/${it.id}/decision`, {
+                                method: "POST",
+                                body: { decision: "approve" },
+                              });
                               setToast({
                                 msg: r.activation_token ? `Token: ${r.activation_token}` : "Approved.",
                                 type: "success",
                               });
                               loadAll();
-                            })
-                          }
+                            } catch (err) {
+                              setToast({ msg: err.message || "Failed to approve enrollment.", type: "error" });
+                            }
+                          }}
                           className="btn-primary !min-h-[32px] !py-1 !px-3"
                         >
                           Approve
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            api(`/enrollment-requests/${it.id}/decision`, {
-                              method: "POST",
-                              body: { decision: "reject" },
-                            }).then(loadAll)
-                          }
+                          onClick={async () => {
+                            try {
+                              await api(`/enrollment-requests/${it.id}/decision`, {
+                                method: "POST",
+                                body: { decision: "reject" },
+                              });
+                              setToast({ msg: "Enrollment rejected.", type: "success" });
+                              loadAll();
+                            } catch (err) {
+                              setToast({ msg: err.message || "Failed to reject enrollment.", type: "error" });
+                            }
+                          }}
                           className="btn-outline !min-h-[32px] !py-1 !px-3"
                         >
                           Reject
@@ -886,27 +982,36 @@ export default function Governance({ defaultTab = "roster" }) {
                       <>
                         <button
                           type="button"
-                          onClick={() =>
-                            api(`/correction-requests/${it.id}/decision`, {
-                              method: "POST",
-                              body: { decision: "approve" },
-                            }).then(() => {
+                          onClick={async () => {
+                            try {
+                              await api(`/correction-requests/${it.id}/decision`, {
+                                method: "POST",
+                                body: { decision: "approve" },
+                              });
                               setToast({ msg: "Approved.", type: "success" });
                               loadAll();
-                            })
-                          }
+                            } catch (err) {
+                              setToast({ msg: err.message || "Failed to approve correction.", type: "error" });
+                            }
+                          }}
                           className="btn-primary !min-h-[32px] !py-1 !px-3"
                         >
                           Approve
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            api(`/correction-requests/${it.id}/decision`, {
-                              method: "POST",
-                              body: { decision: "reject" },
-                            }).then(loadAll)
-                          }
+                          onClick={async () => {
+                            try {
+                              await api(`/correction-requests/${it.id}/decision`, {
+                                method: "POST",
+                                body: { decision: "reject" },
+                              });
+                              setToast({ msg: "Correction rejected.", type: "success" });
+                              loadAll();
+                            } catch (err) {
+                              setToast({ msg: err.message || "Failed to reject correction.", type: "error" });
+                            }
+                          }}
                           className="btn-outline !min-h-[32px] !py-1 !px-3"
                         >
                           Reject
@@ -917,27 +1022,36 @@ export default function Governance({ defaultTab = "roster" }) {
                       <>
                         <button
                           type="button"
-                          onClick={() =>
-                            api(`/correction-requests/${it.id}/review`, {
-                              method: "POST",
-                              body: { action: "approve" },
-                            }).then(() => {
+                          onClick={async () => {
+                            try {
+                              await api(`/correction-requests/${it.id}/review`, {
+                                method: "POST",
+                                body: { action: "approve" },
+                              });
                               setToast({ msg: "Approved.", type: "success" });
                               loadAll();
-                            })
-                          }
+                            } catch (err) {
+                              setToast({ msg: err.message || "Failed to approve mark correction.", type: "error" });
+                            }
+                          }}
                           className="btn-primary !min-h-[32px] !py-1 !px-3"
                         >
                           Approve
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            api(`/correction-requests/${it.id}/review`, {
-                              method: "POST",
-                              body: { action: "reject" },
-                            }).then(loadAll)
-                          }
+                          onClick={async () => {
+                            try {
+                              await api(`/correction-requests/${it.id}/review`, {
+                                method: "POST",
+                                body: { action: "reject" },
+                              });
+                              setToast({ msg: "Mark correction rejected.", type: "success" });
+                              loadAll();
+                            } catch (err) {
+                              setToast({ msg: err.message || "Failed to reject mark correction.", type: "error" });
+                            }
+                          }}
                           className="btn-outline !min-h-[32px] !py-1 !px-3"
                         >
                           Reject
@@ -947,15 +1061,18 @@ export default function Governance({ defaultTab = "roster" }) {
                     {it.kind === "password_reset" && (
                       <button
                         type="button"
-                        onClick={() =>
-                          api(`/auth/password-requests/${it.id}/resolve`, {
-                            method: "POST",
-                            body: { new_password: "student123" },
-                          }).then(() => {
+                        onClick={async () => {
+                          try {
+                            await api(`/auth/password-requests/${it.id}/resolve`, {
+                              method: "POST",
+                              body: { new_password: "student123" },
+                            });
                             setToast({ msg: "Reset resolved.", type: "success" });
                             loadAll();
-                          })
-                        }
+                          } catch (err) {
+                            setToast({ msg: err.message || "Failed to resolve password reset.", type: "error" });
+                          }
+                        }}
                         className="btn-ink !min-h-[32px] !py-1 !px-3"
                       >
                         Reset
@@ -964,7 +1081,15 @@ export default function Governance({ defaultTab = "roster" }) {
                     {it.kind === "delegation" && (
                       <button
                         type="button"
-                        onClick={() => api(`/delegations/${it.id}/revoke`, { method: "POST" }).then(loadAll)}
+                        onClick={async () => {
+                          try {
+                            await api(`/delegations/${it.id}/revoke`, { method: "POST" });
+                            setToast({ msg: "Delegation revoked.", type: "success" });
+                            loadAll();
+                          } catch (err) {
+                            setToast({ msg: err.message || "Failed to revoke delegation.", type: "error" });
+                          }
+                        }}
                         className="btn-outline !min-h-[32px] !py-1 !px-3"
                       >
                         Revoke
@@ -973,7 +1098,15 @@ export default function Governance({ defaultTab = "roster" }) {
                     {it.kind === "message_draft" && (
                       <button
                         type="button"
-                        onClick={() => api(`/messages/drafts/${it.id}/approve-send`, { method: "POST" }).then(loadAll)}
+                        onClick={async () => {
+                          try {
+                            await api(`/messages/drafts/${it.id}/approve-send`, { method: "POST" });
+                            setToast({ msg: "Message draft approved and sent.", type: "success" });
+                            loadAll();
+                          } catch (err) {
+                            setToast({ msg: err.message || "Failed to send message draft.", type: "error" });
+                          }
+                        }}
                         className="btn-primary !min-h-[32px] !py-1 !px-3"
                       >
                         Send
@@ -998,16 +1131,35 @@ export default function Governance({ defaultTab = "roster" }) {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await api("/settings", {
-                method: "PUT",
-                body: {
-                  attendance_critical: Number(settings.attendance_critical),
-                  attendance_advisory: Number(settings.attendance_advisory),
-                  cie_low: Number(settings.cie_low),
-                  cie_drop: Number(settings.cie_drop),
-                },
-              });
-              setToast({ msg: "Thresholds updated.", type: "success" });
+              const attCrit = Number(settings.attendance_critical);
+              const attAdv = Number(settings.attendance_advisory);
+              const cieLow = Number(settings.cie_low);
+              const cieDrop = Number(settings.cie_drop);
+              if (
+                ![attCrit, attAdv, cieLow, cieDrop].every((n) => Number.isFinite(n) && n >= 0 && n <= 100)
+              ) {
+                return setToast({ msg: "All threshold percentages must be between 0 and 100.", type: "error" });
+              }
+              if (attCrit > attAdv) {
+                return setToast({
+                  msg: "Critical threshold cannot be higher than the advisory threshold.",
+                  type: "error",
+                });
+              }
+              try {
+                await api("/settings", {
+                  method: "PUT",
+                  body: {
+                    attendance_critical: attCrit,
+                    attendance_advisory: attAdv,
+                    cie_low: cieLow,
+                    cie_drop: cieDrop,
+                  },
+                });
+                setToast({ msg: "Thresholds updated.", type: "success" });
+              } catch (err) {
+                setToast({ msg: err.message || "Failed to update thresholds.", type: "error" });
+              }
             }}
             className="editorial-card p-5 space-y-3 min-w-0"
           >
@@ -1020,6 +1172,9 @@ export default function Governance({ defaultTab = "roster" }) {
                 Critical Below %
                 <input
                   type="number"
+                  min={0}
+                  max={100}
+                  step="any"
                   value={settings.attendance_critical}
                   onChange={(e) => setSettings({ ...settings, attendance_critical: e.target.value })}
                   className="field-input mt-1 tabular-nums"
@@ -1029,6 +1184,9 @@ export default function Governance({ defaultTab = "roster" }) {
                 Advisory Up To %
                 <input
                   type="number"
+                  min={0}
+                  max={100}
+                  step="any"
                   value={settings.attendance_advisory}
                   onChange={(e) => setSettings({ ...settings, attendance_advisory: e.target.value })}
                   className="field-input mt-1 tabular-nums"
@@ -1038,6 +1196,9 @@ export default function Governance({ defaultTab = "roster" }) {
                 CIE Cutoff %
                 <input
                   type="number"
+                  min={0}
+                  max={100}
+                  step="any"
                   value={settings.cie_low}
                   onChange={(e) => setSettings({ ...settings, cie_low: e.target.value })}
                   className="field-input mt-1 tabular-nums"
@@ -1047,6 +1208,9 @@ export default function Governance({ defaultTab = "roster" }) {
                 Drop Points
                 <input
                   type="number"
+                  min={0}
+                  max={100}
+                  step="any"
                   value={settings.cie_drop}
                   onChange={(e) => setSettings({ ...settings, cie_drop: e.target.value })}
                   className="field-input mt-1 tabular-nums"
@@ -1061,20 +1225,28 @@ export default function Governance({ defaultTab = "roster" }) {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await api("/delegations", {
-                method: "POST",
-                body: {
-                  faculty_id: Number(delFacultyId),
-                  offering_id: Number(delOfferingId),
-                  date_from: new Date().toISOString().slice(0, 10),
-                  date_to: new Date().toISOString().slice(0, 10),
-                  hours: 24,
-                  reason: delReason,
-                },
-              });
-              setDelReason("");
-              setToast({ msg: "Granted 24h scoped delegation.", type: "success" });
-              loadAll();
+              if (!delFacultyId || !delOfferingId) {
+                return setToast({ msg: "Select both faculty and course offering.", type: "error" });
+              }
+              const todayIso = getLocalISODate();
+              try {
+                await api("/delegations", {
+                  method: "POST",
+                  body: {
+                    faculty_id: Number(delFacultyId),
+                    offering_id: Number(delOfferingId),
+                    date_from: todayIso,
+                    date_to: todayIso,
+                    hours: 24,
+                    reason: delReason,
+                  },
+                });
+                setDelReason("");
+                setToast({ msg: "Granted 24h scoped delegation.", type: "success" });
+                loadAll();
+              } catch (err) {
+                setToast({ msg: err.message || "Failed to grant delegation.", type: "error" });
+              }
             }}
             className="editorial-card p-5 space-y-3 min-w-0"
           >
@@ -1120,15 +1292,22 @@ export default function Governance({ defaultTab = "roster" }) {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await api("/courses", {
-                method: "POST",
-                body: { course_name: cName, course_code: cCode, semester: Number(cSem), faculty_id: Number(cFac) },
-              });
-              setCName("");
-              setCCode("");
-              setToast({ msg: "Course + default offering created.", type: "success" });
-              await refreshCourses();
-              loadAll();
+              if (!cFac) {
+                return setToast({ msg: "Select a faculty or staff member for this course.", type: "error" });
+              }
+              try {
+                await api("/courses", {
+                  method: "POST",
+                  body: { course_name: cName, course_code: cCode, semester: Number(cSem), faculty_id: Number(cFac) },
+                });
+                setCName("");
+                setCCode("");
+                setToast({ msg: "Course + default offering created.", type: "success" });
+                await refreshCourses();
+                loadAll();
+              } catch (err) {
+                setToast({ msg: err.message || "Failed to create course.", type: "error" });
+              }
             }}
             className="editorial-card p-5 space-y-3 min-w-0"
           >
@@ -1271,48 +1450,78 @@ export default function Governance({ defaultTab = "roster" }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {users.map((u) => (
-                      <tr key={u.user_id}>
-                        <td>
-                          <div className="font-medium text-[var(--ink)]">{u.name}</div>
-                          <div className="text-[11px] text-[var(--muted)]">{u.email}</div>
-                        </td>
-                        <td>
-                          <span className="pill pill-neutral font-mono">{u.role}</span>
-                        </td>
-                        <td className="text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingUser(u);
-                                setUName(u.name);
-                                setUEmail(u.email);
-                                setURole(u.role);
-                                setUPass("");
-                              }}
-                              className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                api(`/users/${u.user_id}`, { method: "DELETE" })
-                                  .then(() => {
-                                    setToast({ msg: `Deleted ${u.email}`, type: "success" });
-                                    loadAll();
-                                  })
-                                  .catch((e2) => setToast({ msg: e2.message, type: "error" }))
-                              }
-                              className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px] !text-[var(--pink-err-ink)]"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                    {users.map((u) => {
+                      const isConfirmingDelete = confirmDeleteUserId === u.user_id;
+                      const isDeleting = deletingUserId === u.user_id;
+                      return (
+                        <tr key={u.user_id}>
+                          <td>
+                            <div className="font-medium text-[var(--ink)]">{u.name}</div>
+                            <div className="text-[11px] text-[var(--muted)]">{u.email}</div>
+                          </td>
+                          <td>
+                            <span className="pill pill-neutral font-mono">{u.role}</span>
+                          </td>
+                          <td className="text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingUser(u);
+                                  setUName(u.name);
+                                  setUEmail(u.email);
+                                  setURole(u.role);
+                                  setUPass("");
+                                }}
+                                className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px]"
+                              >
+                                Edit
+                              </button>
+                              {isConfirmingDelete ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={async () => {
+                                      setDeletingUserId(u.user_id);
+                                      try {
+                                        await api(`/users/${u.user_id}`, { method: "DELETE" });
+                                        setToast({ msg: `Deleted ${u.email}`, type: "success" });
+                                        setConfirmDeleteUserId(null);
+                                        loadAll();
+                                      } catch (e2) {
+                                        setToast({ msg: e2.message || "Failed to delete user.", type: "error" });
+                                      } finally {
+                                        setDeletingUserId(null);
+                                      }
+                                    }}
+                                    className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px] !bg-[var(--pink-err-bg)] !text-[var(--pink-err-ink)]"
+                                  >
+                                    {isDeleting ? "Deleting..." : "Confirm"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() => setConfirmDeleteUserId(null)}
+                                    className="btn-outline !min-h-[28px] !py-0.5 !px-2 !text-[11px]"
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteUserId(u.user_id)}
+                                  className="btn-outline !min-h-[28px] !py-0.5 !px-2.5 !text-[11px] !text-[var(--pink-err-ink)]"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1321,34 +1530,89 @@ export default function Governance({ defaultTab = "roster" }) {
                   <IconKey className="w-3.5 h-3.5" />
                   <span>Password Reset Queue</span>
                 </div>
-                {resetRequests.map((r) => (
-                  <div key={r.request_id} className="editorial-soft p-3 flex flex-wrap justify-between items-center gap-2">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-[var(--ink)] truncate">{r.email}</div>
-                      <div className="text-[11px] text-[var(--muted)]">
-                        {r.reason || "No note"} • {r.status}
+                {resetRequests.map((r) => {
+                  const isResetting = resettingReqId === r.request_id;
+                  const isResolving = resolvingResetId === r.request_id;
+                  return (
+                    <div key={r.request_id} className="editorial-soft p-3 space-y-2">
+                      <div className="flex flex-wrap justify-between items-center gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[var(--ink)] truncate">{r.email}</div>
+                          <div className="text-[11px] text-[var(--muted)]">
+                            {r.reason || "No note"} • {r.status}
+                          </div>
+                        </div>
+                        {r.status === "Pending" && !isResetting && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResettingReqId(r.request_id);
+                              setResetPassword("student123");
+                            }}
+                            className="btn-ink !min-h-[30px] !py-0.5 !px-3"
+                          >
+                            Resolve
+                          </button>
+                        )}
                       </div>
+                      {r.status === "Pending" && isResetting && (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (resetPassword.length < 6) {
+                              return setToast({
+                                msg: "Temporary password must be at least 6 characters.",
+                                type: "error",
+                              });
+                            }
+                            setResolvingResetId(r.request_id);
+                            try {
+                              await api(`/auth/password-requests/${r.request_id}/resolve`, {
+                                method: "POST",
+                                body: { new_password: resetPassword },
+                              });
+                              setToast({ msg: `Reset resolved for ${r.email}`, type: "success" });
+                              setResettingReqId(null);
+                              setResetPassword("student123");
+                              loadAll();
+                            } catch (err) {
+                              setToast({ msg: err.message || "Failed to resolve password reset.", type: "error" });
+                            } finally {
+                              setResolvingResetId(null);
+                            }
+                          }}
+                          className="flex flex-wrap items-center gap-2 pt-1"
+                        >
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            aria-label={`New temporary password for ${r.email}`}
+                            value={resetPassword}
+                            onChange={(e) => setResetPassword(e.target.value)}
+                            placeholder="New temp password (min 6 chars)"
+                            className="field-input !min-h-[32px] !py-1 text-xs flex-1 min-w-[140px]"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isResolving}
+                            className="btn-primary !min-h-[32px] !py-0.5 !px-3 !text-[11px]"
+                          >
+                            {isResolving ? "Saving..." : "Confirm"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isResolving}
+                            onClick={() => setResettingReqId(null)}
+                            className="btn-outline !min-h-[32px] !py-0.5 !px-2.5 !text-[11px]"
+                          >
+                            Cancel
+                          </button>
+                        </form>
+                      )}
                     </div>
-                    {r.status === "Pending" && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const pw = window.prompt(`New temporary password for ${r.email}:`, "student123");
-                          if (!pw) return;
-                          await api(`/auth/password-requests/${r.request_id}/resolve`, {
-                            method: "POST",
-                            body: { new_password: pw },
-                          });
-                          setToast({ msg: `Reset resolved for ${r.email}`, type: "success" });
-                          loadAll();
-                        }}
-                        className="btn-ink !min-h-[30px] !py-0.5 !px-3"
-                      >
-                        Resolve
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
                 {resetRequests.length === 0 && (
                   <div className="text-[var(--muted)] py-4 text-center">No password help requests.</div>
                 )}

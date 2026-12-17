@@ -2,6 +2,7 @@ import { Component, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { api, clearAuth, getToken, getUser, setAuth } from "./api";
 import Chatbot from "./components/Chatbot";
+import Footer from "./components/Footer";
 import { IconAlertTriangle, IconShield } from "./components/Icons";
 import Navbar from "./components/Navbar";
 import { CourseProvider } from "./context/CourseContext";
@@ -43,6 +44,7 @@ class ErrorBoundary extends Component {
             <button
               type="button"
               onClick={() => {
+                clearAuth();
                 this.setState({ error: null });
                 window.location.href = "/login";
               }}
@@ -64,7 +66,25 @@ function ProtectedLayout({ children, staffOnly = false, allowedRoles = null }) {
   const [verifiedUser, setVerifiedUser] = useState(() => getUser());
 
   useEffect(() => {
-    if (!token) return;
+    const syncUser = () => {
+      const next = getUser();
+      setVerifiedUser((prev) =>
+        JSON.stringify(prev) === JSON.stringify(next) ? prev : next
+      );
+    };
+    window.addEventListener("ff-auth-changed", syncUser);
+    window.addEventListener("storage", syncUser);
+    return () => {
+      window.removeEventListener("ff-auth-changed", syncUser);
+      window.removeEventListener("storage", syncUser);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!token) {
+      setVerifiedUser(null);
+      return;
+    }
     let active = true;
     api("/auth/me")
       .then((u) => {
@@ -73,14 +93,13 @@ function ProtectedLayout({ children, staffOnly = false, allowedRoles = null }) {
         setVerifiedUser(u);
       })
       .catch(() => {
-        if (!active) return;
-        clearAuth();
-        navigate("/login", { replace: true });
+        // 401 is handled inside api() by clearing auth and redirecting to /login.
+        // Keep current session on transient 5xx or timeout errors.
       });
     return () => {
       active = false;
     };
-  }, [token, navigate]);
+  }, [token]);
 
   if (!token || !verifiedUser) return <Navigate to="/login" replace />;
 
@@ -126,6 +145,7 @@ function ProtectedLayout({ children, staffOnly = false, allowedRoles = null }) {
     <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)] text-[var(--ink)]">
       <Navbar />
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">{children}</main>
+      <Footer />
       <Chatbot />
     </div>
   );
@@ -157,7 +177,7 @@ export default function App() {
             <Route path="/deficits" element={<ProtectedLayout staffOnly><AcademicsCare defaultTab="advisories" /></ProtectedLayout>} />
             <Route path="/students" element={<ProtectedLayout staffOnly><Governance defaultTab="roster" /></ProtectedLayout>} />
             <Route path="/reports" element={<ProtectedLayout staffOnly><Governance defaultTab="reports" /></ProtectedLayout>} />
-            <Route path="/admin" element={<ProtectedLayout staffOnly><Governance defaultTab="inbox" /></ProtectedLayout>} />
+            <Route path="/admin" element={<ProtectedLayout allowedRoles={["admin"]}><Governance defaultTab="inbox" /></ProtectedLayout>} />
             <Route
               path="/credentials"
               element={
