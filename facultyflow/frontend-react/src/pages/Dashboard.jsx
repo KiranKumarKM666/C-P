@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import {
+  IconAlertTriangle,
+  IconArrowUpDown,
+  IconCalendar,
+  IconChartBar,
+  IconCheckCircle,
+  IconChevronRight,
+  IconSearch,
+  IconUsers,
+} from "../components/Icons";
 import { Toast } from "../components/Toast";
 import { useCourse } from "../context/CourseContext";
 
@@ -66,91 +76,160 @@ export default function Dashboard() {
     `${s.usn} ${s.name}`.toLowerCase().includes(search.toLowerCase())
   );
 
+  const kpiTiles = [
+    {
+      label: "Total Roster",
+      val: k.total_students,
+      sub: `${k.safe} safe (≥85%)`,
+      badge: "pill-green",
+      Icon: IconUsers,
+    },
+    {
+      label: "Avg Attendance",
+      val: `${k.avg_attendance}%`,
+      sub: `${k.advisory + k.critical} below target`,
+      badge: "pill-amber",
+      Icon: IconCheckCircle,
+    },
+    {
+      label: "Avg CIE Score",
+      val: `${k.avg_cie}%`,
+      sub: "Normalized",
+      badge: "pill-neutral",
+      Icon: IconChartBar,
+    },
+    {
+      label: "Open Reviews",
+      val: (hodDash?.pending_correction_requests || 0) + (hodDash?.pending_advisories || 0),
+      sub: `${hodDash?.open_interventions || 0} interventions`,
+      badge: "pill-lilac",
+      Icon: IconAlertTriangle,
+    },
+  ];
+
   return (
-    <div className="space-y-6 animate-reveal">
+    <div className="space-y-6 animate-reveal min-w-0">
       <Toast message={toast.msg} type={toast.type} onClear={() => setToast({ msg: "", type: "success" })} />
 
+      {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-normal">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-[var(--ink)] leading-tight">
             {selectedCourse ? `${selectedCourse.course_code} — ${selectedCourse.course_name}` : "Course Overview"}
           </h1>
-          <p className="text-xs text-[var(--muted)] mt-0.5">
+          <p className="text-xs sm:text-[13px] text-[var(--muted)] mt-1 tabular-nums">
             {k.total_students} enrolled • Avg attendance {k.avg_attendance}% • Avg CIE {k.avg_cie}%
           </p>
         </div>
-        <div className="flex gap-2">
-          <Link to="/attendance" className="btn-coral">Mark Attendance</Link>
-          <Link to="/academics" className="btn-outline">Marks & Advisories</Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/attendance" className="btn-primary">
+            <IconCheckCircle className="w-4 h-4" />
+            <span>Mark Attendance</span>
+          </Link>
+          <Link to="/academics" className="btn-outline">
+            <IconChartBar className="w-4 h-4" />
+            <span>Marks &amp; Advisories</span>
+          </Link>
         </div>
       </div>
 
-      {/* 4 Clean KPI Tiles */}
+      {/* 4 Apple KPI Tiles */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {[
-          { label: "Total Roster", val: k.total_students, sub: `${k.safe} safe (≥85%)`, badge: "pill-green" },
-          { label: "Avg Attendance", val: `${k.avg_attendance}%`, sub: `${k.advisory + k.critical} below target`, badge: "pill-amber" },
-          { label: "Avg CIE Score", val: `${k.avg_cie}%`, sub: "Normalized assessments", badge: "pill-neutral" },
-          {
-            label: "Open Reviews",
-            val: (hodDash?.pending_correction_requests || 0) + (hodDash?.pending_advisories || 0),
-            sub: `${hodDash?.open_interventions || 0} open interventions`,
-            badge: "pill-lilac",
-          },
-        ].map((card) => (
-          <div key={card.label} className="editorial-card editorial-card-interactive p-4 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-[var(--muted)] font-medium">{card.label}</span>
-              <span className={`pill ${card.badge} !text-[10px]`}>{card.sub}</span>
+        {kpiTiles.map(({ label, val, sub, badge, Icon }) => (
+          <div key={label} className="editorial-card editorial-card-interactive p-4 space-y-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)] font-medium">
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{label}</span>
+              </span>
+              <span className={`pill ${badge} !text-[10px] tabular-nums`}>{sub}</span>
             </div>
-            <div className="font-serif-display text-3xl tabular-nums pt-1">{card.val}</div>
+            <div className="text-2xl sm:text-[28px] font-semibold tracking-tight tabular-nums text-[var(--ink)] leading-none pt-0.5">
+              {val}
+            </div>
           </div>
         ))}
       </div>
 
-      {/* Course Breakdown Across All Assigned Courses (from past web) */}
+      {/* Course Breakdown Across All Assigned Courses */}
       {allCoursesDash.length > 0 && (
-        <div className="space-y-2.5">
-          <h2 className="font-serif-display text-lg font-medium">Course Breakdown & Performance</h2>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
-            {allCoursesDash.map((c) => (
-              <div
-                key={c.course_id}
-                className={`editorial-card p-4 space-y-2 ${c.course_id === selectedCourseId ? "!border-[var(--coral)]" : ""}`}
-              >
-                <div className="flex justify-between items-start">
-                  <div>
-                    <div className="font-mono text-[11px] text-[var(--muted)]">{c.course_code} • Sem {c.semester}</div>
-                    <div className="font-semibold text-sm">{c.course_name}</div>
+        <section className="space-y-3 min-w-0">
+          <h2 className="text-[18px] font-semibold tracking-tight text-[var(--ink)]">
+            Course Breakdown &amp; Performance
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
+            {allCoursesDash.map((c) => {
+              const isActive = c.course_id === selectedCourseId;
+              return (
+                <div
+                  key={c.course_id}
+                  className={`editorial-card p-4 space-y-3 min-w-0 ${
+                    isActive ? "border-[var(--accent)] ring-2 ring-[var(--accent-soft)]" : ""
+                  }`}
+                >
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
+                        {c.course_code} • Sem {c.semester}
+                      </div>
+                      <div className="font-semibold text-[15px] tracking-tight text-[var(--ink)] truncate mt-0.5">
+                        {c.course_name}
+                      </div>
+                    </div>
+                    <span className="pill pill-neutral tabular-nums shrink-0">{c.total_students} stds</span>
                   </div>
-                  <span className="pill pill-neutral">{c.total_students} stds</span>
+                  <div className="flex flex-wrap gap-1.5 tabular-nums">
+                    <span className="pill pill-green">{c.safe} Safe</span>
+                    <span className="pill pill-amber">{c.advisory} Adv</span>
+                    <span className="pill pill-red">{c.critical} Crit</span>
+                    <span className="pill pill-lilac">{c.low_cie} Low CIE</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => selectCourse(c.course_id)}
+                      className={`${
+                        isActive ? "btn-primary" : "btn-outline"
+                      } !min-h-[32px] !py-1 !px-3 !text-xs`}
+                    >
+                      {isActive ? "Active" : "Focus"}
+                    </button>
+                    <Link
+                      to="/attendance"
+                      onClick={() => selectCourse(c.course_id)}
+                      className="btn-ink !min-h-[32px] !py-1 !px-3 !text-xs"
+                    >
+                      Attend
+                    </Link>
+                    <Link
+                      to="/academics"
+                      onClick={() => selectCourse(c.course_id)}
+                      className="btn-outline !min-h-[32px] !py-1 !px-3 !text-xs"
+                    >
+                      Marks
+                    </Link>
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <span className="pill pill-green">{c.safe} Safe</span>
-                  <span className="pill pill-amber">{c.advisory} Adv</span>
-                  <span className="pill pill-red">{c.critical} Crit</span>
-                  <span className="pill pill-lilac">{c.low_cie} Low CIE</span>
-                </div>
-                <div className="flex gap-2 pt-1">
-                  <button type="button" onClick={() => selectCourse(c.course_id)} className="btn-outline !min-h-[30px] !py-1 !px-2.5 !text-[11px]">
-                    {c.course_id === selectedCourseId ? "Active" : "Focus"}
-                  </button>
-                  <Link to="/attendance" onClick={() => selectCourse(c.course_id)} className="btn-ink !min-h-[30px] !py-1 !px-2.5 !text-[11px]">Attend</Link>
-                  <Link to="/academics" onClick={() => selectCourse(c.course_id)} className="btn-outline !min-h-[30px] !py-1 !px-2.5 !text-[11px]">Marks</Link>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
-        </div>
+        </section>
       )}
 
       {/* Two-Column Core Flow: Today's Schedule (2/3) + Risk Heatmap (1/3) */}
       <div className="grid lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 editorial-card p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-serif-display text-lg font-medium">Today's 8-Period Timetable ({today.date || "Today"})</h2>
-            <Link to="/attendance" className="text-xs font-semibold text-[var(--coral)] hover:underline">
-              Open Attendance →
+        <section className="lg:col-span-2 editorial-card p-5 space-y-4 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[18px] font-semibold tracking-tight text-[var(--ink)] inline-flex items-center gap-2">
+              <IconCalendar className="w-4 h-4 text-[var(--accent)]" />
+              <span className="tabular-nums">Today&apos;s 8-Period Timetable ({today.date || "Today"})</span>
+            </h2>
+            <Link
+              to="/attendance"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline"
+            >
+              <span>Open Attendance</span>
+              <IconChevronRight className="w-3.5 h-3.5" />
             </Link>
           </div>
 
@@ -161,26 +240,42 @@ export default function Dashboard() {
           ) : (
             <div className="space-y-2.5">
               {today.periods.map((p) => (
-                <div key={`${p.slot_id}-${p.period}`} className="editorial-soft p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="pill pill-lilac font-mono">P{p.period}{p.is_lab ? `–${p.period_end} Lab` : ""}</span>
-                      <span className="font-semibold text-sm">{p.course_code} — {p.course_name}</span>
-                      {p.is_swapped && <span className="pill pill-amber">Swapped from P{p.original_slot?.period_start}</span>}
+                <div
+                  key={`${p.slot_id}-${p.period}`}
+                  className="editorial-soft p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="pill pill-lilac font-mono tabular-nums">
+                        P{p.period}{p.is_lab ? `–${p.period_end} Lab` : ""}
+                      </span>
+                      <span className="font-semibold text-sm text-[var(--ink)]">
+                        {p.course_code} — {p.course_name}
+                      </span>
+                      {p.is_swapped && (
+                        <span className="pill pill-amber tabular-nums">
+                          Swapped from P{p.original_slot?.period_start}
+                        </span>
+                      )}
                     </div>
-                    <div className="text-[var(--muted)] mt-1">Room {p.room} • {p.actual_faculty_name} {p.swap_reason ? `• ${p.swap_reason}` : ""}</div>
+                    <div className="text-[var(--muted)] mt-1">
+                      Room {p.room} • {p.actual_faculty_name} {p.swap_reason ? `• ${p.swap_reason}` : ""}
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    <Link to="/attendance" className="btn-ink !min-h-[32px] !py-1 !px-3 !text-xs">Attend</Link>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <Link to="/attendance" className="btn-ink !min-h-[34px] !py-1 !px-3 !text-xs">
+                      Attend
+                    </Link>
                     <button
                       type="button"
                       onClick={() => {
                         setSwapTarget(p);
                         setSwapPeriod(p.period === 1 ? 2 : 1);
                       }}
-                      className="btn-outline !min-h-[32px] !py-1 !px-3 !text-xs"
+                      className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
                     >
-                      Swap Period
+                      <IconArrowUpDown className="w-3.5 h-3.5" />
+                      <span>Swap Period</span>
                     </button>
                   </div>
                 </div>
@@ -189,28 +284,56 @@ export default function Dashboard() {
           )}
 
           {swapTarget && (
-            <form onSubmit={submitSwap} className="p-4 rounded-xl border border-[var(--coral)]/40 bg-[var(--coral-soft)] space-y-2.5 text-xs">
-              <div className="font-semibold">Swap Period {swapTarget.period} ({swapTarget.course_code})</div>
-              <div className="grid sm:grid-cols-3 gap-2">
-                <input type="number" min={1} max={8} value={swapPeriod} onChange={(e) => setSwapPeriod(e.target.value)} className="field-input" />
-                <input required value={swapReason} onChange={(e) => setSwapReason(e.target.value)} placeholder="Mandatory swap reason" className="field-input sm:col-span-2" />
+            <form
+              onSubmit={submitSwap}
+              className="p-4 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] space-y-3 text-xs"
+            >
+              <div className="font-semibold text-[var(--ink)]">
+                Swap Period {swapTarget.period} ({swapTarget.course_code})
               </div>
-              <div className="flex gap-2">
-                <button type="submit" className="btn-coral !min-h-[34px] !py-1 !text-xs">Confirm Override</button>
-                <button type="button" onClick={() => setSwapTarget(null)} className="btn-outline !min-h-[34px] !py-1 !text-xs">Cancel</button>
+              <div className="grid sm:grid-cols-3 gap-2">
+                <input
+                  type="number"
+                  aria-label="Target period number"
+                  min={1}
+                  max={8}
+                  value={swapPeriod}
+                  onChange={(e) => setSwapPeriod(e.target.value)}
+                  className="field-input tabular-nums"
+                />
+                <input
+                  required
+                  aria-label="Swap reason"
+                  value={swapReason}
+                  onChange={(e) => setSwapReason(e.target.value)}
+                  placeholder="Mandatory swap reason"
+                  className="field-input sm:col-span-2"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="submit" className="btn-primary !min-h-[36px] !py-1 !text-xs">
+                  Confirm Override
+                </button>
+                <button type="button" onClick={() => setSwapTarget(null)} className="btn-outline !min-h-[36px] !py-1 !text-xs">
+                  Cancel
+                </button>
               </div>
             </form>
           )}
-        </div>
+        </section>
 
-        {/* Clean 4-Tier Department Summary */}
-        <div className="editorial-card p-5 space-y-3">
-          <h2 className="font-serif-display text-lg font-medium">Early-Warning Risk Heatmap</h2>
-          <div className="space-y-2 text-xs">
+        {/* Early-Warning Risk Heatmap */}
+        <section className="editorial-card p-5 space-y-3.5 min-w-0">
+          <h2 className="text-[18px] font-semibold tracking-tight text-[var(--ink)]">
+            Early-Warning Risk Heatmap
+          </h2>
+          <div className="space-y-2.5 text-xs">
             {(hodDash?.course_heatmap || []).map((c) => (
-              <div key={c.course_id} className="editorial-soft p-3 space-y-1.5">
-                <div className="font-semibold">{c.course_code} — {c.course_name}</div>
-                <div className="flex flex-wrap gap-1.5">
+              <div key={c.course_id} className="editorial-soft p-3 space-y-2">
+                <div className="font-semibold text-[var(--ink)]">
+                  {c.course_code} — {c.course_name}
+                </div>
+                <div className="flex flex-wrap gap-1.5 tabular-nums">
                   <span className="pill pill-green">{c.Green} Green</span>
                   <span className="pill pill-amber">{c.Yellow + c.Orange} Watch</span>
                   <span className="pill pill-red">{c.Red} Red</span>
@@ -221,19 +344,25 @@ export default function Dashboard() {
               <div className="text-[var(--muted)]">No course distribution yet.</div>
             )}
           </div>
-        </div>
+        </section>
       </div>
 
-      {/* Cohort Table with Meaningful Threshold Bar (75% marker) */}
-      <div className="editorial-card overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-serif-display text-lg font-medium">Student Standing vs 75% Cutoff Bar</h2>
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by USN or name..."
-            className="field-input !w-60 !min-h-[34px] !py-1 !text-xs"
-          />
+      {/* Student Standing vs 75% Cutoff Bar Table */}
+      <section className="editorial-card overflow-hidden min-w-0">
+        <div className="px-5 py-4 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-[18px] font-semibold tracking-tight text-[var(--ink)]">
+            Student Standing vs 75% Cutoff Bar
+          </h2>
+          <div className="relative w-full sm:w-64">
+            <IconSearch className="w-3.5 h-3.5 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              aria-label="Filter by USN or name"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter by USN or name..."
+              className="field-input !pl-8 !min-h-[36px] !py-1 !text-xs"
+            />
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="data-table">
@@ -250,23 +379,44 @@ export default function Dashboard() {
             <tbody>
               {rows.map((s) => {
                 const pct = s.attendance_pct ?? 0;
-                const barColor = pct >= 85 ? "bg-emerald-600" : pct >= 75 ? "bg-amber-500" : "bg-rose-600";
+                const barColor =
+                  pct >= 85
+                    ? "bg-[var(--mint-ink)]"
+                    : pct >= 75
+                    ? "bg-[var(--cream-warn-ink)]"
+                    : "bg-[var(--pink-err-ink)]";
                 return (
                   <tr key={s.student_id}>
-                    <td className="font-mono font-semibold text-xs">{s.usn}</td>
-                    <td className="font-medium">{s.name}</td>
-                    <td className="w-56">
-                      <div className="flex items-center gap-2">
+                    <td className="font-mono font-semibold text-xs tabular-nums whitespace-nowrap">{s.usn}</td>
+                    <td className="font-medium whitespace-nowrap">{s.name}</td>
+                    <td className="min-w-[200px]">
+                      <div className="flex items-center gap-2.5">
                         <div className="relative flex-1 h-2 rounded-full bg-[var(--bg-card-tint)] overflow-hidden">
                           <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.min(100, pct)}%` }} />
-                          <div className="absolute top-0 bottom-0 w-0.5 bg-[var(--ink)]/50" style={{ left: "75%" }} title="75% threshold" />
+                          <div
+                            className="absolute top-0 bottom-0 w-0.5 bg-[var(--ink)]/55"
+                            style={{ left: "75%" }}
+                            title="75% threshold"
+                          />
                         </div>
-                        <span className="font-mono text-xs tabular-nums w-12 text-right">{s.attendance_pct ?? "—"}%</span>
+                        <span className="font-mono text-xs tabular-nums w-12 text-right">
+                          {s.attendance_pct ?? "—"}%
+                        </span>
                       </div>
                     </td>
-                    <td className="tabular-nums font-mono text-xs">{s.cie_pct !== null ? `${s.cie_pct}%` : "—"}</td>
+                    <td className="tabular-nums font-mono text-xs whitespace-nowrap">
+                      {s.cie_pct !== null ? `${s.cie_pct}%` : "—"}
+                    </td>
                     <td>
-                      <span className={`pill ${s.risk_level === "Red" || s.status === "Critical" ? "pill-red" : s.risk_level === "Green" ? "pill-green" : "pill-amber"}`}>
+                      <span
+                        className={`pill ${
+                          s.risk_level === "Red" || s.status === "Critical"
+                            ? "pill-red"
+                            : s.risk_level === "Green"
+                            ? "pill-green"
+                            : "pill-amber"
+                        }`}
+                      >
                         {s.risk_level || s.status}
                       </span>
                     </td>
@@ -275,12 +425,16 @@ export default function Dashboard() {
                 );
               })}
               {rows.length === 0 && (
-                <tr><td colSpan={6} className="text-center text-xs text-[var(--muted)] py-8">No matching students found.</td></tr>
+                <tr>
+                  <td colSpan={6} className="text-center text-xs text-[var(--muted)] py-8">
+                    No matching students found.
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

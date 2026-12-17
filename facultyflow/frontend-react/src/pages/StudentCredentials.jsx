@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, downloadBlob, getUser } from "../api";
+import {
+  IconArrowUpDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconDownload,
+  IconEye,
+  IconFolderLock,
+  IconRefresh,
+  IconSearch,
+  IconTrash,
+  IconUpload,
+  IconUser,
+  IconX,
+} from "../components/Icons";
 import { Toast } from "../components/Toast";
 
 const ALLOWED_ROLES = new Set(["admin", "hod", "faculty"]);
@@ -198,16 +212,9 @@ function StudentPhotoThumb({
     <div
       data-testid={resolvedPlaceholderTestId}
       aria-label={`No photo for ${usn}`}
-      className={`${sizeClass} rounded-xl shrink-0 border border-[var(--border)] bg-[var(--bg-soft)] text-[var(--muted)] flex items-center justify-center font-mono font-semibold text-[11px] select-none`}
+      className={`${sizeClass} rounded-xl shrink-0 border border-[var(--border)] bg-[var(--bg-soft)] text-[var(--muted)] flex items-center justify-center font-mono font-semibold text-[11px] tabular-nums select-none`}
     >
-      {name ? (
-        <span>{getInitials(name, usn)}</span>
-      ) : (
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-          <circle cx="12" cy="8" r="4" />
-          <path d="M4 20c0-4 3.6-6 8-6s8 2 8 6" />
-        </svg>
-      )}
+      {name ? <span>{getInitials(name, usn)}</span> : <IconUser className="w-4 h-4" />}
     </div>
   );
 }
@@ -597,7 +604,7 @@ export default function StudentCredentials() {
     return (
       <div className="editorial-card p-6 max-w-lg mx-auto space-y-3" data-testid="credentials-restricted">
         <span className="pill pill-red">Restricted</span>
-        <h1 className="font-serif-display text-2xl font-normal">Student Credentials</h1>
+        <h1 className="text-[24px] font-semibold tracking-tight text-[var(--ink)]">Student Credentials</h1>
         <p className="text-xs text-[var(--muted)] leading-relaxed">
           Access to Student Credentials is disabled for your account role. Only HOD, Admin, and Faculty users may view or manage student credential folders.
         </p>
@@ -606,37 +613,40 @@ export default function StudentCredentials() {
   }
 
   return (
-    <div className="space-y-6 animate-reveal">
+    <div className="space-y-6 animate-reveal min-w-0">
       <Toast message={toast.msg} type={toast.type} onClear={() => setToast({ msg: "", type: "success" })} />
 
       {/* Top Header & Summary Pills */}
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-normal">Student Credentials</h1>
-          <p className="text-xs text-[var(--muted)] mt-0.5">
+        <div className="min-w-0">
+          <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.025em] leading-[1.15] text-[var(--ink)]">
+            Student Credentials
+          </h1>
+          <p className="text-xs text-[var(--muted)] mt-1 tabular-nums">
             Per-student credential folders • USNs {prefix}066–{prefix}137 (Aadhaar, Photos, Documents)
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="pill pill-neutral font-mono" data-testid="summary-folders">
+          <span className="pill pill-neutral font-mono tabular-nums" data-testid="summary-folders">
             {summary.totalFolders || 72} Folders
           </span>
-          <span className="pill pill-lilac font-mono" data-testid="summary-files">
+          <span className="pill pill-lilac font-mono tabular-nums" data-testid="summary-files">
             {summary.totalFiles} Files
           </span>
-          <span className="pill pill-green font-mono">
+          <span className="pill pill-green font-mono tabular-nums">
             {summary.withAadhaar}/{summary.totalFolders || 72} Aadhaar
           </span>
-          <span className="pill pill-amber font-mono">
+          <span className="pill pill-amber font-mono tabular-nums">
             {summary.withPhotos}/{summary.totalFolders || 72} Photos
           </span>
           <button
             type="button"
             onClick={() => navigate("/document-registry")}
-            className="btn-outline !min-h-[30px] !py-1 !px-3 !text-xs"
+            className="btn-outline !min-h-[34px] !py-1 !px-3.5 !text-xs"
           >
-            Document Registry →
+            <span>Document Registry</span>
+            <IconChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -655,9 +665,9 @@ export default function StudentCredentials() {
 
       {/* Folder Detail Workspace OR Compact Folder Grid */}
       {activeUsn ? (
-        <div className="space-y-5" data-testid="folder-workspace">
+        <div className="space-y-5 min-w-0" data-testid="folder-workspace">
           <div className="editorial-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
+            <div className="space-y-2 min-w-0">
               <button
                 type="button"
                 data-testid="back-to-folders"
@@ -669,11 +679,12 @@ export default function StudentCredentials() {
                     setSearchParams(searchParams, { replace: true });
                   }
                 }}
-                className="btn-outline !min-h-[34px] !py-1 !px-3.5 !text-xs"
+                className="btn-outline !min-h-[36px] !py-1 !px-3.5 !text-xs"
               >
-                ← Back to All Folders (066–137)
+                <IconChevronLeft className="w-3.5 h-3.5" />
+                <span>Back to All Folders (066–137)</span>
               </button>
-              <div className="flex flex-wrap items-center gap-3 pt-2">
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <StudentPhotoThumb
                   usn={folderDetail?.usn || activeUsn}
                   name={folderDetail?.student_name}
@@ -696,10 +707,13 @@ export default function StudentCredentials() {
                   photoTestId={`workspace-photo-${folderDetail?.usn || activeUsn}`}
                   placeholderTestId={`workspace-photo-placeholder-${folderDetail?.usn || activeUsn}`}
                 />
-                <span className="font-mono text-base sm:text-lg font-semibold text-[var(--ink)]" data-testid="active-folder-usn">
+                <span
+                  className="font-mono text-base sm:text-lg font-semibold text-[var(--ink)] tabular-nums"
+                  data-testid="active-folder-usn"
+                >
                   {folderDetail?.usn || activeUsn}
                 </span>
-                <span className="pill pill-neutral font-mono">
+                <span className="pill pill-neutral font-mono tabular-nums">
                   Roll {folderDetail?.roll_number || activeUsn.slice(-3)}
                 </span>
                 {folderDetail?.student_name ? (
@@ -711,16 +725,17 @@ export default function StudentCredentials() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="pill pill-lilac font-mono">
+              <span className="pill pill-lilac font-mono tabular-nums">
                 {folderDetail?.counts?.total ?? 0} Total Files
               </span>
               <button
                 type="button"
                 onClick={() => openFolder(activeUsn)}
                 disabled={loadingDetail}
-                className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
+                className="btn-outline !min-h-[36px] !py-1 !px-3.5 !text-xs"
               >
-                {loadingDetail ? "Refreshing..." : "Refresh"}
+                <IconRefresh className="w-3.5 h-3.5" />
+                <span>{loadingDetail ? "Refreshing..." : "Refresh"}</span>
               </button>
             </div>
           </div>
@@ -741,14 +756,16 @@ export default function StudentCredentials() {
                   <section
                     key={sec.key}
                     data-testid={`section-${sec.key}`}
-                    className="editorial-card p-4 sm:p-5 space-y-4"
+                    className="editorial-card p-4 sm:p-5 space-y-4 min-w-0"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h2 className="font-serif-display text-lg font-medium">{sec.title}</h2>
-                        <div className="font-mono text-[11px] text-[var(--muted)] mt-0.5">{storageSubpath}</div>
+                      <div className="min-w-0">
+                        <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ink)]">{sec.title}</h2>
+                        <div className="font-mono text-[11px] text-[var(--muted)] mt-0.5 truncate tabular-nums">
+                          {storageSubpath}
+                        </div>
                       </div>
-                      <span className={`pill ${items.length > 0 ? sec.badgeClass : "pill-neutral"} font-mono`}>
+                      <span className={`pill shrink-0 ${items.length > 0 ? sec.badgeClass : "pill-neutral"} font-mono tabular-nums`}>
                         {items.length} {items.length === 1 ? "file" : "files"}
                       </span>
                     </div>
@@ -771,7 +788,7 @@ export default function StudentCredentials() {
                           value={labels[sec.key]}
                           onChange={(e) => setLabels((prev) => ({ ...prev, [sec.key]: e.target.value }))}
                           placeholder={`e.g. ${sec.title} Front`}
-                          className="field-input !min-h-[34px] !py-1 !text-xs"
+                          className="field-input !min-h-[36px] !py-1 !text-xs"
                         />
                       </div>
 
@@ -803,9 +820,10 @@ export default function StudentCredentials() {
                         type="submit"
                         data-testid={`upload-btn-${sec.key}`}
                         disabled={isBusy}
-                        className="btn-coral w-full !min-h-[36px] !py-1.5 !text-xs"
+                        className="btn-primary w-full !min-h-[38px] !py-1.5 !text-xs"
                       >
-                        {isBusy ? "Uploading..." : `Upload to ${sec.title}`}
+                        <IconUpload className="w-3.5 h-3.5" />
+                        <span>{isBusy ? "Uploading..." : `Upload to ${sec.title}`}</span>
                       </button>
                     </form>
 
@@ -859,12 +877,12 @@ export default function StudentCredentials() {
                                     )}
                                   </div>
                                 </div>
-                                <span className="pill pill-neutral font-mono !text-[10px] shrink-0">
+                                <span className="pill pill-neutral font-mono tabular-nums !text-[10px] shrink-0">
                                   {(item.file_ext || "").toUpperCase()} • {formatBytes(item.file_size)}
                                 </span>
                               </div>
 
-                              <div className="text-[11px] text-[var(--muted)] space-y-0.5">
+                              <div className="text-[11px] text-[var(--muted)] space-y-0.5 tabular-nums">
                                 <div>
                                   Uploaded {formatTimestamp(item.uploaded_at)} by{" "}
                                   <span className="font-medium text-[var(--ink-body)]">
@@ -887,7 +905,8 @@ export default function StudentCredentials() {
                                   onClick={() => handleView(item)}
                                   className="btn-ink !min-h-[30px] !py-1 !px-2.5 !text-[11px]"
                                 >
-                                  View
+                                  <IconEye className="w-3 h-3" />
+                                  <span>View</span>
                                 </button>
                                 <button
                                   type="button"
@@ -896,7 +915,8 @@ export default function StudentCredentials() {
                                   onClick={() => handleDownload(item)}
                                   className="btn-outline !min-h-[30px] !py-1 !px-2.5 !text-[11px]"
                                 >
-                                  Download
+                                  <IconDownload className="w-3 h-3" />
+                                  <span>Download</span>
                                 </button>
                                 <input
                                   ref={(el) => {
@@ -919,7 +939,7 @@ export default function StudentCredentials() {
                                   onClick={() => replaceInputRefs.current[item.credential_id]?.click()}
                                   className="btn-outline !min-h-[30px] !py-1 !px-2.5 !text-[11px]"
                                 >
-                                  {itemBusy ? "Working..." : "Replace"}
+                                  <span>{itemBusy ? "Working..." : "Replace"}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -928,7 +948,8 @@ export default function StudentCredentials() {
                                   onClick={() => handleDelete(item, sec)}
                                   className="btn-outline !min-h-[30px] !py-1 !px-2.5 !text-[11px] !text-[var(--pink-err-ink)]"
                                 >
-                                  Delete
+                                  <IconTrash className="w-3 h-3" />
+                                  <span>Delete</span>
                                 </button>
                               </div>
                             </div>
@@ -943,14 +964,15 @@ export default function StudentCredentials() {
           )}
         </div>
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-5 min-w-0">
           {/* Search, Sort & Filter Toolbar */}
           <div className="editorial-card p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-              <div className="w-full sm:w-72">
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto min-w-0">
+              <div className="relative w-full sm:w-72 min-w-0">
                 <label htmlFor="credentials-search" className="sr-only">
                   Search USN or student name
                 </label>
+                <IconSearch className="w-3.5 h-3.5 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="credentials-search"
                   data-testid="credentials-search"
@@ -958,7 +980,7 @@ export default function StudentCredentials() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search USN, student name, or course..."
-                  className="field-input !min-h-[36px] !py-1.5 text-xs"
+                  className="field-input !pl-8 !min-h-[36px] !py-1.5 text-xs"
                 />
               </div>
 
@@ -983,43 +1005,49 @@ export default function StudentCredentials() {
                   onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
                   className="btn-outline !min-h-[36px] !py-1 !px-3 !text-xs font-mono shrink-0"
                 >
-                  {sortDir === "asc" ? "↑ Asc" : "↓ Desc"}
+                  <IconArrowUpDown className="w-3.5 h-3.5" />
+                  <span>{sortDir === "asc" ? "Asc" : "Desc"}</span>
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl sm:rounded-full bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium">
-              {FILTERS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  data-testid={`filter-${f.id.replace(/_/g, "-")}`}
-                  onClick={() => setFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-full transition-colors whitespace-nowrap ${
-                    filter === f.id
-                      ? "bg-[var(--ink)] text-white font-semibold"
-                      : "text-[var(--muted)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium max-w-full">
+              {FILTERS.map((f) => {
+                const active = filter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    data-testid={`filter-${f.id.replace(/_/g, "-")}`}
+                    onClick={() => setFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-full transition-all whitespace-nowrap border ${
+                      active
+                        ? "bg-[var(--bg-surface)] text-[var(--ink)] border-[var(--border)] shadow-sm font-semibold"
+                        : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Enrolled Student Directory with USN-Keyed Photo Upload */}
-          <section className="space-y-3" aria-label="Enrolled Student Directory">
+          <section className="space-y-3 min-w-0" aria-label="Enrolled Student Directory">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-serif-display text-lg font-medium">Enrolled Student Directory</h2>
-                <p className="text-[11px] text-[var(--muted)]">
+                <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
+                  Enrolled Student Directory
+                </h2>
+                <p className="text-[11px] text-[var(--muted)] mt-0.5">
                   Deduplicated course roster with USN-linked student photos (JPG, PNG, WEBP • max 5 MB)
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="pill pill-neutral font-mono">{studentsData.total_students} Students</span>
-                <span className="pill pill-green font-mono">{studentsData.with_photo} With Photo</span>
-                <span className="pill pill-amber font-mono">{studentsData.missing_photo} Missing Photo</span>
+                <span className="pill pill-neutral font-mono tabular-nums">{studentsData.total_students} Students</span>
+                <span className="pill pill-green font-mono tabular-nums">{studentsData.with_photo} With Photo</span>
+                <span className="pill pill-amber font-mono tabular-nums">{studentsData.missing_photo} Missing Photo</span>
               </div>
             </div>
 
@@ -1072,7 +1100,7 @@ export default function StudentCredentials() {
                         />
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex items-center justify-between gap-1.5">
-                            <span className="font-mono text-xs font-bold text-[var(--ink)] truncate">
+                            <span className="font-mono text-xs font-bold text-[var(--ink)] truncate tabular-nums">
                               {s.usn}
                             </span>
                             <span className={`pill !text-[10px] shrink-0 ${s.has_photo ? "pill-green" : "pill-neutral"}`}>
@@ -1105,7 +1133,7 @@ export default function StudentCredentials() {
                         </div>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[var(--border)]">
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border)]">
                         <input
                           ref={(el) => {
                             studentPhotoInputRefs.current[s.usn] = el;
@@ -1126,9 +1154,10 @@ export default function StudentCredentials() {
                           data-testid={`student-photo-upload-btn-${s.usn}`}
                           disabled={busy}
                           onClick={() => studentPhotoInputRefs.current[s.usn]?.click()}
-                          className="btn-outline flex-1 !min-h-[32px] !py-1 !px-3 !text-[11px]"
+                          className="btn-outline flex-1 !min-h-[34px] !py-1 !px-3 !text-[11px]"
                         >
-                          {busy ? "Saving..." : s.has_photo ? "Replace Photo" : "Upload Photo"}
+                          <IconUpload className="w-3 h-3" />
+                          <span>{busy ? "Saving..." : s.has_photo ? "Replace Photo" : "Upload Photo"}</span>
                         </button>
                         {s.has_photo && (
                           <button
@@ -1136,7 +1165,7 @@ export default function StudentCredentials() {
                             data-testid={`student-photo-delete-btn-${s.usn}`}
                             disabled={busy}
                             onClick={() => handleStudentPhotoDelete(s.usn)}
-                            className="btn-outline !min-h-[32px] !py-1 !px-2.5 !text-[11px] !text-[var(--pink-err-ink)]"
+                            className="btn-outline !min-h-[34px] !py-1 !px-2.5 !text-[11px] !text-[var(--pink-err-ink)]"
                           >
                             Remove
                           </button>
@@ -1150,12 +1179,15 @@ export default function StudentCredentials() {
           </section>
 
           {/* Compact Folder Grid (066-137) */}
-          <section className="space-y-2.5" aria-label="Credential Folders">
+          <section className="space-y-3 min-w-0" aria-label="Credential Folders">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-serif-display text-lg font-medium">
-                Credential Folders ({prefix}066–{prefix}137)
-              </h2>
-              <span className="text-[11px] text-[var(--muted)] font-mono">
+              <div className="flex items-center gap-2">
+                <IconFolderLock className="w-4 h-4 text-[var(--accent)]" />
+                <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)] tabular-nums">
+                  Credential Folders ({prefix}066–{prefix}137)
+                </h2>
+              </div>
+              <span className="text-[11px] text-[var(--muted)] font-mono tabular-nums">
                 {filteredFolders.length} / {folders.length || 72}
               </span>
             </div>
@@ -1184,11 +1216,11 @@ export default function StudentCredentials() {
                       data-testid={`folder-card-${f.usn}`}
                       aria-label={`Open folder ${f.usn}`}
                       onClick={() => openFolder(f.usn)}
-                      className={`editorial-card editorial-card-interactive p-3 text-left flex flex-col justify-between gap-2 ${
+                      className={`editorial-card editorial-card-interactive p-3 text-left flex flex-col justify-between gap-2 min-w-0 w-full ${
                         hasFiles ? "!border-[var(--border-strong)]" : ""
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center justify-between gap-1.5 w-full">
                         <StudentPhotoThumb
                           usn={f.usn}
                           name={f.student_name}
@@ -1205,11 +1237,13 @@ export default function StudentCredentials() {
                           photoTestId={`folder-photo-${f.usn}`}
                           placeholderTestId={`folder-photo-placeholder-${f.usn}`}
                         />
-                        <span className="font-mono text-[11px] font-bold text-[var(--ink)]">{f.roll_number}</span>
+                        <span className="font-mono text-[11px] font-bold text-[var(--ink)] tabular-nums">
+                          {f.roll_number}
+                        </span>
                       </div>
 
-                      <div className="min-w-0">
-                        <div className="font-mono text-[11px] font-semibold text-[var(--ink)] truncate">
+                      <div className="min-w-0 w-full">
+                        <div className="font-mono text-[11px] font-semibold text-[var(--ink)] truncate tabular-nums">
                           {f.usn}
                         </div>
                         <div className="text-[11px] text-[var(--muted)] truncate">
@@ -1217,7 +1251,7 @@ export default function StudentCredentials() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 font-mono text-[10px]">
+                      <div className="flex items-center gap-1 font-mono text-[10px] tabular-nums">
                         <span
                           className={`px-1.5 py-0.5 rounded ${
                             counts.aadhaar > 0
@@ -1265,32 +1299,34 @@ export default function StudentCredentials() {
           role="dialog"
           aria-modal="true"
           aria-label={`Preview ${preview.filename}`}
-          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) closePreview();
           }}
         >
-          <div className="editorial-card w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-reveal">
-            <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-3">
+          <div className="editorial-card w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-reveal shadow-float">
+            <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-material-thick)] flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="font-semibold text-sm truncate">{preview.filename}</div>
+                <div className="font-semibold text-sm text-[var(--ink)] truncate">{preview.filename}</div>
                 <div className="font-mono text-[10px] text-[var(--muted)]">{preview.mimeType}</div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => downloadBlob(toApiPath(preview.downloadUrl), preview.filename)}
-                  className="btn-outline !min-h-[32px] !py-1 !px-3 !text-xs"
+                  className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
                 >
-                  Download
+                  <IconDownload className="w-3.5 h-3.5" />
+                  <span>Download</span>
                 </button>
                 <button
                   type="button"
                   data-testid="close-preview-btn"
                   onClick={closePreview}
-                  className="btn-ink !min-h-[32px] !py-1 !px-3 !text-xs"
+                  className="btn-ink !min-h-[34px] !py-1 !px-3 !text-xs"
                 >
-                  Close
+                  <IconX className="w-3.5 h-3.5" />
+                  <span>Close</span>
                 </button>
               </div>
             </div>
@@ -1309,7 +1345,7 @@ export default function StudentCredentials() {
                   className="w-full h-[70vh] rounded-lg border border-[var(--border)] bg-white"
                 />
               ) : preview.textContent !== null ? (
-                <pre className="w-full max-h-[70vh] overflow-auto p-4 rounded-lg bg-white border border-[var(--border)] text-xs font-mono whitespace-pre-wrap">
+                <pre className="w-full max-h-[70vh] overflow-auto p-4 rounded-xl bg-[var(--bg-surface)] text-[var(--ink)] border border-[var(--border)] text-xs font-mono whitespace-pre-wrap break-words">
                   {preview.textContent}
                 </pre>
               ) : (
@@ -1320,9 +1356,10 @@ export default function StudentCredentials() {
                   <button
                     type="button"
                     onClick={() => downloadBlob(toApiPath(preview.downloadUrl), preview.filename)}
-                    className="btn-coral !text-xs"
+                    className="btn-primary !text-xs"
                   >
-                    Download {preview.filename}
+                    <IconDownload className="w-3.5 h-3.5" />
+                    <span>Download {preview.filename}</span>
                   </button>
                 </div>
               )}

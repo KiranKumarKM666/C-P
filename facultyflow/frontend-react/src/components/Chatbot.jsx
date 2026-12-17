@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, getUser } from "../api";
 import { useCourse } from "../context/CourseContext";
+import { IconMic, IconSend, IconSparkles, IconX } from "./Icons";
 
 export default function Chatbot() {
   const user = getUser();
@@ -15,6 +16,15 @@ export default function Chatbot() {
       text: "Ask scoped questions about attendance rules, class risk summaries, recovery classes, or prepare an editable parent draft.",
     },
   ]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   if (!user) return null;
 
@@ -57,7 +67,10 @@ export default function Chatbot() {
   const startVoice = () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      setMessages((m) => [...m, { role: "assistant", text: "Voice input requires SpeechRecognition support; type your question instead." }]);
+      setMessages((m) => [
+        ...m,
+        { role: "assistant", text: "Voice input requires SpeechRecognition support; type your question instead." },
+      ]);
       return;
     }
     const rec = new SR();
@@ -79,56 +92,86 @@ export default function Chatbot() {
       : ["Students below 75% attendance", "Which students are at risk?", "Draft parent update for Asha"];
 
   return (
-    <div className="fixed bottom-5 right-5 z-40">
+    <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40">
       {!open ? (
-        <button type="button" onClick={() => setOpen(true)} className="btn-ink shadow-lg">
-          <span className="font-serif-display text-base leading-none">*</span>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="btn-ink shadow-float !min-h-[42px] !px-4"
+        >
+          <IconSparkles className="w-4 h-4" />
           <span>Ask Assistant</span>
         </button>
       ) : (
-        <div className="editorial-card w-[360px] max-w-[92vw] flex flex-col max-h-[520px] overflow-hidden shadow-2xl animate-reveal">
-          <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-soft)] flex items-center justify-between">
-            <div>
-              <div className="font-serif-display font-semibold text-base">Academic Assistant</div>
-              <div className="text-[11px] font-mono text-[var(--muted)]">role={user.role} • draft-only</div>
+        <div
+          role="dialog"
+          aria-label="Academic Assistant"
+          className="editorial-card w-[380px] max-w-[calc(100vw-24px)] flex flex-col max-h-[540px] overflow-hidden shadow-float animate-reveal"
+        >
+          <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-material-thick)] backdrop-blur-xl flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                <IconSparkles className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="font-semibold text-[14px] tracking-tight text-[var(--ink)] truncate">
+                  Academic Assistant
+                </div>
+                <div className="text-[11px] font-mono text-[var(--muted)] truncate">
+                  role={user.role} · draft-only
+                </div>
+              </div>
             </div>
-            <button type="button" onClick={() => setOpen(false)} className="text-xs text-[var(--muted)] hover:text-[var(--ink)] font-semibold">
-              Close
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close assistant"
+              className="w-7 h-7 rounded-full bg-[var(--bg-soft)] hover:bg-[var(--bg-card-tint)] text-[var(--muted)] hover:text-[var(--ink)] flex items-center justify-center transition-colors shrink-0"
+            >
+              <IconX className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="p-3.5 overflow-y-auto flex-1 space-y-2.5 text-xs">
+          <div className="p-3.5 overflow-y-auto flex-1 space-y-2.5 text-xs bg-[var(--bg-canvas)]/40">
             {messages.map((m, i) => (
               <div
                 key={i}
-                className={`p-3 rounded-xl border ${
+                className={`p-3 rounded-2xl border ${
                   m.role === "user"
-                    ? "ml-8 bg-[var(--bg-card-tint)] border-[var(--border)] text-[var(--ink)]"
+                    ? "ml-8 bg-[var(--accent-soft)] border-[var(--accent)]/25 text-[var(--ink)]"
                     : "mr-4 bg-[var(--bg-surface)] border-[var(--border)] text-[var(--ink-body)]"
                 }`}
               >
                 <div className="whitespace-pre-wrap leading-relaxed">{m.text}</div>
                 {m.sources?.length > 0 && (
-                  <div className="mt-1.5 text-[10px] font-mono text-[var(--muted)]">{m.sources.join(" • ")}</div>
+                  <div className="mt-1.5 text-[10px] font-mono text-[var(--muted)]">
+                    {m.sources.join(" · ")}
+                  </div>
                 )}
                 {m.draftCard && (
-                  <div className="mt-2 claude-terminal p-2.5 text-[11px] space-y-1">
-                    <div className="text-[var(--coral)] font-semibold">Draft Ready — Human Approval Required</div>
-                    <div>{m.draftCard.draft_text}</div>
+                  <div className="mt-2.5 claude-terminal p-2.5 text-[11px] space-y-1">
+                    <div className="text-[var(--accent)] font-semibold">
+                      Draft Ready — Human Approval Required
+                    </div>
+                    <div className="leading-relaxed">{m.draftCard.draft_text}</div>
                   </div>
                 )}
               </div>
             ))}
-            {loading && <div className="text-[var(--muted)] font-mono text-[11px]">Querying scoped records...</div>}
+            {loading && (
+              <div className="text-[var(--muted)] font-mono text-[11px] px-1">
+                Querying scoped records...
+              </div>
+            )}
           </div>
 
-          <div className="px-3 pb-2 flex flex-wrap gap-1.5">
+          <div className="px-3 py-2 border-t border-[var(--border)] bg-[var(--bg-surface)] flex flex-wrap gap-1.5">
             {quickPrompts.map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => runQuery(p, false)}
-                className="px-2.5 py-1 rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--coral)] text-[11px]"
+                className="px-2.5 py-1 rounded-full bg-[var(--bg-soft)] border border-[var(--border)] hover:border-[var(--accent)] text-[var(--ink-body)] hover:text-[var(--ink)] text-[11px] font-medium transition-colors"
               >
                 {p}
               </button>
@@ -140,23 +183,35 @@ export default function Chatbot() {
               e.preventDefault();
               runQuery(query, false);
             }}
-            className="p-2.5 border-t border-[var(--border)] flex gap-1.5 bg-[var(--bg-surface)]"
+            className="p-2.5 border-t border-[var(--border)] flex items-center gap-1.5 bg-[var(--bg-surface)]"
           >
             <input
+              aria-label="Ask a scoped question"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Ask a scoped question..."
-              className="field-input !min-h-[34px] !py-1.5 !text-xs flex-1"
+              className="field-input !min-h-[36px] !py-1.5 !text-xs flex-1 min-w-0"
             />
             <button
               type="button"
               onClick={startVoice}
-              className={`btn-outline !min-h-[34px] !py-1 !px-3 !text-xs ${listening ? "!bg-[var(--pink-err-bg)] !text-[var(--pink-err-ink)]" : ""}`}
+              aria-label={listening ? "Stop voice input" : "Start voice input"}
+              className={`btn-outline !min-h-[36px] !py-1 !px-2.5 !text-xs shrink-0 ${
+                listening
+                  ? "!bg-[var(--pink-err-bg)] !text-[var(--pink-err-ink)] !border-[var(--pink-err-ink)]/35"
+                  : ""
+              }`}
             >
-              {listening ? "Stop" : "Mic"}
+              <IconMic className="w-3.5 h-3.5" />
+              <span>{listening ? "Stop" : "Mic"}</span>
             </button>
-            <button type="submit" disabled={loading} className="btn-coral !min-h-[34px] !py-1 !px-3.5 !text-xs">
-              Ask
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn-primary !min-h-[36px] !py-1 !px-3.5 !text-xs shrink-0"
+            >
+              <IconSend className="w-3.5 h-3.5" />
+              <span>Ask</span>
             </button>
           </form>
         </div>

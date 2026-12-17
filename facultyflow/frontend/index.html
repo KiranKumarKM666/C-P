@@ -1,24 +1,30 @@
-
 <!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FacultyFlow — Calm Academic Operations</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap"
-      rel="stylesheet"
-    />
-    <script type="module" crossorigin src="/assets/index-Bxbf3BHH.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/vendor-C6lyzhHD.js">
-    <link rel="modulepreload" crossorigin href="/assets/charts-BpKp-fpV.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-BXGg_0Lb.css">
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem("ff_theme");
+          var pref = (raw === "light" || raw === "dark" || raw === "system") ? raw : "system";
+          var isDark = pref === "dark" || (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var root = document.documentElement;
+          if (isDark) root.classList.add("dark");
+          else root.classList.remove("dark");
+          root.style.colorScheme = isDark ? "dark" : "light";
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-glwGWqOF.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/vendor-C_JejAp8.js">
+    <link rel="modulepreload" crossorigin href="/assets/charts-CDNf00zh.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-DF2dNPwX.css">
   </head>
   <body>
     <div id="root"></div>
 
-    <!-- React Application -->
+    <!-- React Application -->
   </body>
 </html>
