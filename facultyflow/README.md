@@ -18,6 +18,12 @@ Demo logins: `hod@college.edu / admin123`, `meera@college.edu / faculty123`, `as
 `AI_PROVIDER=mock` (default, no key), `gemini`, `openai` or `ollama` (local, best for privacy).
 If the AI fails, a template draft is used. Only first name, course, attendance %, CIE % and issue are sent.
 
+## Deploying
+Railway, step by step: `docs/RAILWAY_DEPLOYMENT.md`.
+
+## WhatsApp
+Parent notifications and teacher attendance over WhatsApp, both orchestrated by n8n: see `n8n/README.md` and `docs/WHATSAPP_N8N_ARCHITECTURE.md`.
+
 ## Tests
 `cd backend && pytest`
 
