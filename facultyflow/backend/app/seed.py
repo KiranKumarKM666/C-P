@@ -3,6 +3,7 @@ import datetime as dt
 import os
 import random
 import secrets
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import func
@@ -303,6 +304,58 @@ def resolve_seed_password(env_name: str, dev_default: str) -> str:
     return secrets.token_urlsafe(16)
 
 
+def _merge_duplicate_attendance(
+    db: Session,
+    rows: list[Attendance],
+    existing: dict[tuple[Any, ...], int],
+    key_fn: Callable[[Attendance], tuple[Any, ...]],
+    target_fields: dict[str, int],
+) -> None:
+    """Reassign or merge Attendance rows cleanly even when Session autoflush is False."""
+    for att in rows:
+        key = key_fn(att)
+        winner_id = existing.get(key)
+        if winner_id is not None:
+            upd: dict[Any, Any] = {"attendance_id": winner_id, **target_fields}
+            db.query(AttendanceAuditLog).filter(
+                AttendanceAuditLog.attendance_id == att.attendance_id
+            ).update(upd, synchronize_session=False)
+            db.query(AttendanceCorrectionRequest).filter(
+                AttendanceCorrectionRequest.attendance_id == att.attendance_id
+            ).update(upd, synchronize_session=False)
+            db.delete(att)
+        else:
+            for attr, val in target_fields.items():
+                setattr(att, attr, val)
+            existing[key] = att.attendance_id
+
+
+def _merge_duplicate_marks(
+    db: Session,
+    rows: list[Mark],
+    existing: dict[tuple[Any, ...], int],
+    key_fn: Callable[[Mark], tuple[Any, ...]],
+    target_fields: dict[str, int],
+) -> None:
+    """Reassign or merge Mark rows cleanly even when Session autoflush is False."""
+    for mk in rows:
+        key = key_fn(mk)
+        winner_id = existing.get(key)
+        if winner_id is not None:
+            upd: dict[Any, Any] = {"mark_id": winner_id, **target_fields}
+            db.query(MarksAuditLog).filter(
+                MarksAuditLog.mark_id == mk.mark_id
+            ).update(upd, synchronize_session=False)
+            db.query(CorrectionRequest).filter(
+                CorrectionRequest.mark_id == mk.mark_id
+            ).update(upd, synchronize_session=False)
+            db.delete(mk)
+        else:
+            for attr, val in target_fields.items():
+                setattr(mk, attr, val)
+            existing[key] = mk.mark_id
+
+
 def _merge_or_remap_student_rows(
     db: Session,
     legacy_cids: list[int],
@@ -324,50 +377,57 @@ def _merge_or_remap_student_rows(
             continue
 
         # Merge child records from leg_stu -> canon_stu before removing duplicate leg_stu
-        for att in db.query(Attendance).filter(Attendance.student_id == leg_stu.student_id).all():
-            dup_att = db.query(Attendance).filter(
-                Attendance.student_id == canon_stu.student_id,
-                Attendance.course_id == att.course_id,
-                Attendance.date == att.date,
-                Attendance.period == att.period,
-            ).first()
-            if dup_att:
-                db.query(AttendanceAuditLog).filter(
-                    AttendanceAuditLog.attendance_id == att.attendance_id
-                ).update({"attendance_id": dup_att.attendance_id, "student_id": canon_stu.student_id}, synchronize_session=False)
-                db.query(AttendanceCorrectionRequest).filter(
-                    AttendanceCorrectionRequest.attendance_id == att.attendance_id
-                ).update({"attendance_id": dup_att.attendance_id, "student_id": canon_stu.student_id}, synchronize_session=False)
-                db.delete(att)
-            else:
-                att.student_id = canon_stu.student_id
+        existing_att: dict[tuple[Any, ...], int] = {
+            (a.course_id, a.date, a.period): a.attendance_id
+            for a in db.query(Attendance).filter(Attendance.student_id == canon_stu.student_id).all()
+        }
+        leg_atts = (
+            db.query(Attendance)
+            .filter(Attendance.student_id == leg_stu.student_id)
+            .order_by(Attendance.attendance_id)
+            .all()
+        )
+        _merge_duplicate_attendance(
+            db,
+            leg_atts,
+            existing_att,
+            lambda a: (a.course_id, a.date, a.period),
+            {"student_id": canon_stu.student_id},
+        )
 
-        for mk in db.query(Mark).filter(Mark.student_id == leg_stu.student_id).all():
-            dup_mk = db.query(Mark).filter(
-                Mark.student_id == canon_stu.student_id,
-                Mark.course_id == mk.course_id,
-                Mark.assessment_name == mk.assessment_name,
-            ).first()
-            if dup_mk:
-                db.query(MarksAuditLog).filter(
-                    MarksAuditLog.mark_id == mk.mark_id
-                ).update({"mark_id": dup_mk.mark_id, "student_id": canon_stu.student_id}, synchronize_session=False)
-                db.query(CorrectionRequest).filter(
-                    CorrectionRequest.mark_id == mk.mark_id
-                ).update({"mark_id": dup_mk.mark_id, "student_id": canon_stu.student_id}, synchronize_session=False)
-                db.delete(mk)
-            else:
-                mk.student_id = canon_stu.student_id
+        existing_marks: dict[tuple[Any, ...], int] = {
+            (m.course_id, m.assessment_name): m.mark_id
+            for m in db.query(Mark).filter(Mark.student_id == canon_stu.student_id).all()
+        }
+        leg_marks = (
+            db.query(Mark)
+            .filter(Mark.student_id == leg_stu.student_id)
+            .order_by(Mark.mark_id)
+            .all()
+        )
+        _merge_duplicate_marks(
+            db,
+            leg_marks,
+            existing_marks,
+            lambda m: (m.course_id, m.assessment_name),
+            {"student_id": canon_stu.student_id},
+        )
 
-        for mr in db.query(MarkRecord).filter(MarkRecord.student_id == leg_stu.student_id).all():
-            dup_mr = db.query(MarkRecord).filter(
-                MarkRecord.assessment_id == mr.assessment_id,
-                MarkRecord.student_id == canon_stu.student_id,
-            ).first()
-            if dup_mr:
+        existing_mrs = {
+            mr.assessment_id
+            for mr in db.query(MarkRecord).filter(MarkRecord.student_id == canon_stu.student_id).all()
+        }
+        for mr in (
+            db.query(MarkRecord)
+            .filter(MarkRecord.student_id == leg_stu.student_id)
+            .order_by(MarkRecord.record_id)
+            .all()
+        ):
+            if mr.assessment_id in existing_mrs:
                 db.delete(mr)
             else:
                 mr.student_id = canon_stu.student_id
+                existing_mrs.add(mr.assessment_id)
 
         for model in (
             AttendanceAuditLog,
@@ -414,42 +474,43 @@ def _remap_legacy_course_and_offering_fks(
 ) -> None:
     """Deduplicate and remap course_id / offering_id foreign keys onto anchor course/offering."""
     # Deduplicate Attendance on (student_id, anchor_cid, date, period)
-    for att in db.query(Attendance).filter(Attendance.course_id.in_(legacy_cids)).all():
-        dup_att = db.query(Attendance).filter(
-            Attendance.student_id == att.student_id,
-            Attendance.course_id == anchor_cid,
-            Attendance.date == att.date,
-            Attendance.period == att.period,
-        ).first()
-        if dup_att:
-            db.query(AttendanceAuditLog).filter(
-                AttendanceAuditLog.attendance_id == att.attendance_id
-            ).update({"attendance_id": dup_att.attendance_id, "course_id": anchor_cid}, synchronize_session=False)
-            db.query(AttendanceCorrectionRequest).filter(
-                AttendanceCorrectionRequest.attendance_id == att.attendance_id
-            ).update({"attendance_id": dup_att.attendance_id, "course_id": anchor_cid}, synchronize_session=False)
-            db.delete(att)
-        else:
-            att.course_id = anchor_cid
+    existing_att: dict[tuple[Any, ...], int] = {
+        (a.student_id, a.date, a.period): a.attendance_id
+        for a in db.query(Attendance).filter(Attendance.course_id == anchor_cid).all()
+    }
+    legacy_atts = (
+        db.query(Attendance)
+        .filter(Attendance.course_id.in_(legacy_cids))
+        .order_by(Attendance.attendance_id)
+        .all()
+    )
+    _merge_duplicate_attendance(
+        db,
+        legacy_atts,
+        existing_att,
+        lambda a: (a.student_id, a.date, a.period),
+        {"course_id": anchor_cid},
+    )
     db.flush()
 
     # Deduplicate Mark on (student_id, anchor_cid, assessment_name)
-    for mk in db.query(Mark).filter(Mark.course_id.in_(legacy_cids)).all():
-        dup_mk = db.query(Mark).filter(
-            Mark.student_id == mk.student_id,
-            Mark.course_id == anchor_cid,
-            Mark.assessment_name == mk.assessment_name,
-        ).first()
-        if dup_mk:
-            db.query(MarksAuditLog).filter(
-                MarksAuditLog.mark_id == mk.mark_id
-            ).update({"mark_id": dup_mk.mark_id, "course_id": anchor_cid}, synchronize_session=False)
-            db.query(CorrectionRequest).filter(
-                CorrectionRequest.mark_id == mk.mark_id
-            ).update({"mark_id": dup_mk.mark_id, "course_id": anchor_cid}, synchronize_session=False)
-            db.delete(mk)
-        else:
-            mk.course_id = anchor_cid
+    existing_marks: dict[tuple[Any, ...], int] = {
+        (m.student_id, m.assessment_name): m.mark_id
+        for m in db.query(Mark).filter(Mark.course_id == anchor_cid).all()
+    }
+    legacy_marks = (
+        db.query(Mark)
+        .filter(Mark.course_id.in_(legacy_cids))
+        .order_by(Mark.mark_id)
+        .all()
+    )
+    _merge_duplicate_marks(
+        db,
+        legacy_marks,
+        existing_marks,
+        lambda m: (m.student_id, m.assessment_name),
+        {"course_id": anchor_cid},
+    )
     db.flush()
 
     for model in (
@@ -521,6 +582,7 @@ def _is_user_referenced(db: Session, user_id: int) -> bool:
         db.query(AccountInvitation).filter(AccountInvitation.created_by == user_id).first(),
         db.query(CourseResource).filter(CourseResource.uploaded_by_id == user_id).first(),
         db.query(AbsenceExplanation).filter(AbsenceExplanation.reviewed_by_id == user_id).first(),
+        db.query(Complaint).filter(Complaint.student_user_id == user_id).first(),
         db.query(Complaint).filter(Complaint.against_faculty_id == user_id).first(),
         db.query(ComplaintReply).filter(ComplaintReply.sender_user_id == user_id).first(),
         db.query(MessageCampaign).filter(MessageCampaign.sender_id == user_id).first(),

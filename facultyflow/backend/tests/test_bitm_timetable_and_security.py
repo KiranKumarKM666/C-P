@@ -16,10 +16,12 @@ from app.models import (
     Attendance,
     AttendanceAuditLog,
     AuditEvent,
+    Complaint,
     Course,
     CourseOffering,
     GuardianLink,
     Mark,
+    MarksAuditLog,
     Student,
     StudentCredential,
     StudentCredentialFolder,
@@ -293,6 +295,83 @@ def test_idempotent_migration_preserves_students_and_retires_legacy(tmp_path: Pa
     finally:
         app.dependency_overrides.pop(get_db, None)
         engine.dispose()
+
+
+def test_migration_autoflush_false_deduplicates_cs301_cs302_marks_and_attendance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    monkeypatch.setenv("SEED_ADMIN_PASSWORD", ADMIN_PW)
+    monkeypatch.setenv("SEED_FACULTY_PASSWORD", FACULTY_PW)
+
+    db_path = tmp_path / "legacy_autoflush_false.db"
+    engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        meera = User(name="Prof. Meera", email="meera@college.edu", role="faculty", password_hash=hash_password("OldFac@2026"))
+        ravi = User(name="Prof. Ravi", email="ravi@college.edu", role="faculty", password_hash=hash_password("OldFac@2026"))
+        db.add_all([meera, ravi])
+        db.flush()
+
+        cs301 = Course(course_name="DSA Legacy", course_code="CS301", semester=3, faculty_id=meera.user_id)
+        cs302 = Course(course_name="OS Legacy", course_code="CS302", semester=4, faculty_id=ravi.user_id)
+        db.add_all([cs301, cs302])
+        db.flush()
+
+        st_301 = Student(usn="1XX23CS001", name="Asha Rao", email="asha@college.edu", course_id=cs301.course_id)
+        st_302 = Student(usn="1XX23CS001", name="Asha Rao", email="asha@college.edu", course_id=cs302.course_id)
+        db.add_all([st_301, st_302])
+        db.flush()
+
+        # Overlapping Attendance & Mark ("Test 1") across both CS301 and CS302 for the same student
+        att_301 = Attendance(student_id=st_301.student_id, course_id=cs301.course_id, date=dt.date(2026, 8, 1), period=1, status="Present")
+        att_302 = Attendance(student_id=st_302.student_id, course_id=cs302.course_id, date=dt.date(2026, 8, 1), period=1, status="Absent")
+        mk_301 = Mark(student_id=st_301.student_id, course_id=cs301.course_id, assessment_name="Test 1", max_marks=25, marks_obtained=20)
+        mk_302 = Mark(student_id=st_302.student_id, course_id=cs302.course_id, assessment_name="Test 1", max_marks=25, marks_obtained=18)
+        db.add_all([att_301, att_302, mk_301, mk_302])
+        db.flush()
+
+        db.add_all([
+            AttendanceAuditLog(
+                attendance_id=att_302.attendance_id, student_id=st_302.student_id, course_id=cs302.course_id,
+                old_status="Present", new_status="Absent", reason="Legacy edit", editor_id=meera.user_id, editor_name=meera.name,
+            ),
+            MarksAuditLog(
+                mark_id=mk_302.mark_id, student_id=st_302.student_id, course_id=cs302.course_id,
+                assessment_name="Test 1", old_marks=15, new_marks=18, reason="Legacy mark edit", editor_id=meera.user_id, editor_name=meera.name,
+            ),
+            Complaint(
+                reference_code="CMP-REG-1", student_user_id=ravi.user_id, category="studies",
+                description="Ensure _is_user_referenced detects student_user_id", status="Open",
+            ),
+        ])
+        db.commit()
+
+    # Exact SessionLocal configuration: autoflush=False, autocommit=False
+    with Session(engine, autoflush=False, autocommit=False) as db:
+        ensure_bitm_curriculum(db)
+
+        anchor = db.query(Course).filter(Course.course_code == ANCHOR_COURSE_CODE).first()
+        assert anchor is not None
+        surviving = db.query(Student).filter(Student.usn == "1XX23CS001").all()
+        assert len(surviving) == 1
+        sid = surviving[0].student_id
+        assert surviving[0].course_id == anchor.course_id
+
+        atts = db.query(Attendance).filter(Attendance.student_id == sid, Attendance.course_id == anchor.course_id).all()
+        assert len(atts) == 1
+        marks = db.query(Mark).filter(Mark.student_id == sid, Mark.course_id == anchor.course_id, Mark.assessment_name == "Test 1").all()
+        assert len(marks) == 1
+
+        # Audit logs re-pointed cleanly onto surviving rows
+        att_logs = db.query(AttendanceAuditLog).all()
+        mark_logs = db.query(MarksAuditLog).all()
+        assert len(att_logs) == 1 and att_logs[0].attendance_id == atts[0].attendance_id and att_logs[0].course_id == anchor.course_id
+        assert len(mark_logs) == 1 and mark_logs[0].mark_id == marks[0].mark_id and mark_logs[0].course_id == anchor.course_id
+
+        # ravi is referenced via Complaint.student_user_id so must be deactivated, not deleted
+        ravi_after = db.query(User).filter(User.email == "ravi@college.edu").first()
+        assert ravi_after is not None and ravi_after.is_active is False
+    engine.dispose()
 
 
 def test_auth_hardening_profile_sanitization_headers_and_rate_limit(bitm_env):

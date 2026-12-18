@@ -19,11 +19,16 @@ def init_db() -> None:
         print(f"[DEPLOY] Database migration could not run (exit {e.returncode}); using metadata initialization.")
 
     try:
-        from app import models  # Essential: register all models with Base.metadata
+        from app import models  # noqa: F401 - register all models with Base.metadata
         from app.auth import hash_password
         from app.database import Base, SessionLocal, engine
         from app.models import User
-        from app.seed import BITM_SUBJECTS, ensure_bitm_curriculum, resolve_seed_password, seed_if_empty
+        from app.seed import (
+            BITM_SUBJECTS,
+            ensure_bitm_curriculum,
+            resolve_seed_password,
+            seed_if_empty,
+        )
 
         Base.metadata.create_all(bind=engine)
 
@@ -78,6 +83,9 @@ def init_db() -> None:
                 db.commit()
 
             user_count = db.query(User).count()
+        except Exception:
+            db.rollback()
+            raise
         finally:
             db.close()
         print(f"[DEPLOY] Database initialized ({user_count} users present).")
