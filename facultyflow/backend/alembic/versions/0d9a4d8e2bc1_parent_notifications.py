@@ -1,8 +1,12 @@
 """Add parent notification delivery, request and reminder tables."""
-from alembic import op
 import sqlalchemy as sa
 
-from app.services.parent_notifications import AttendanceAlertState, ParentDelivery, ParentRequestReceipt
+from alembic import op
+from app.services.parent_notifications import (
+    AttendanceAlertState,
+    ParentDelivery,
+    ParentRequestReceipt,
+)
 
 revision = "0d9a4d8e2bc1"
 down_revision = "84cf100dbaf0"

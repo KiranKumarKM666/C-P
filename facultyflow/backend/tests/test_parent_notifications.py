@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.auth import create_token
 from app.database import Base, get_db
 from app.main import app
-from app.models import Assessment, Course, CourseOffering, GuardianLink, MarkRecord, Student, User
+from app.models import Assessment, Course, CourseOffering, MarkRecord, Student, User
 from app.services.parent_notifications import ParentDelivery
 
 # North American fictional-use number. This suite calls FacultyFlow only.

@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
-from typing import Literal
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -25,8 +25,11 @@ class WhatsAppDraftIn(BaseModel):
 
 
 @router.post("/whatsapp/draft", status_code=201)
-def create_whatsapp_draft(body: WhatsAppDraftIn, db: Session = Depends(get_db),
-                          user: User = Depends(require_role(*STAFF))):
+def create_whatsapp_draft(
+    body: WhatsAppDraftIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     course = get_course_for_user(db, user, body.course_id)
     student = db.get(Student, body.student_id)
     if not student or student.course_id != course.course_id:
@@ -54,22 +57,33 @@ def create_whatsapp_draft(body: WhatsAppDraftIn, db: Session = Depends(get_db),
         tpl = "attendance_alert_v1"
 
     msg = WhatsAppMessage(
-        student_id=student.student_id, course_id=course.course_id,
-        parent_phone=body.parent_phone, parent_opt_in=body.parent_opt_in,
-        template_name=tpl, message_text=msg_text, status="Draft", drafted_by=user.name,
+        student_id=student.student_id,
+        course_id=course.course_id,
+        parent_phone=body.parent_phone,
+        parent_opt_in=body.parent_opt_in,
+        template_name=tpl,
+        message_text=msg_text,
+        status="Draft",
+        drafted_by=user.name,
     )
     db.add(msg)
     db.commit()
     return {
-        "message_id": msg.message_id, "status": msg.status,
-        "template_name": msg.template_name, "message_text": msg.message_text,
-        "mode": "simulated", "disclaimer": SIMULATED_DISCLAIMER,
+        "message_id": msg.message_id,
+        "status": msg.status,
+        "template_name": msg.template_name,
+        "message_text": msg.message_text,
+        "mode": "simulated",
+        "disclaimer": SIMULATED_DISCLAIMER,
     }
 
 
 @router.post("/whatsapp/{message_id}/approve")
-def approve_whatsapp(message_id: int, db: Session = Depends(get_db),
-                     user: User = Depends(require_role(*STAFF))):
+def approve_whatsapp(
+    message_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     msg = db.get(WhatsAppMessage, message_id)
     if not msg:
         raise HTTPException(404, "WhatsApp draft not found")
@@ -79,40 +93,56 @@ def approve_whatsapp(message_id: int, db: Session = Depends(get_db),
     msg.status = "Approved"
     msg.approved_by = user.name
     db.commit()
-    return {"message_id": msg.message_id, "status": msg.status, "approved_by": msg.approved_by, "mode": "simulated"}
+    return {
+        "message_id": msg.message_id,
+        "status": msg.status,
+        "approved_by": msg.approved_by,
+        "mode": "simulated",
+    }
 
 
 @router.post("/whatsapp/{message_id}/send")
-def send_whatsapp(message_id: int, db: Session = Depends(get_db),
-                  user: User = Depends(require_role(*STAFF))):
+def send_whatsapp(
+    message_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     msg = db.get(WhatsAppMessage, message_id)
     if not msg:
         raise HTTPException(404, "WhatsApp message not found")
     get_course_for_user(db, user, msg.course_id)
-    # Idempotency guard: prevent duplicate sends on retry
     if msg.status == "Delivered":
         return {
-            "message_id": msg.message_id, "status": msg.status,
-            "already_delivered": True, "sent_at": msg.sent_at.isoformat() if msg.sent_at else None,
-            "mode": "simulated", "disclaimer": SIMULATED_DISCLAIMER,
+            "message_id": msg.message_id,
+            "status": msg.status,
+            "already_delivered": True,
+            "sent_at": msg.sent_at.isoformat() if msg.sent_at else None,
+            "mode": "simulated",
+            "disclaimer": SIMULATED_DISCLAIMER,
         }
     if msg.status != "Approved":
         raise HTTPException(400, "Message must be approved before sending")
     if not msg.parent_opt_in:
         raise HTTPException(400, "Recipient opt-in is required before sending template messages")
     msg.status = "Delivered"
-    msg.sent_at = datetime.now(timezone.utc)
+    msg.sent_at = datetime.now(UTC)
     db.commit()
     return {
-        "message_id": msg.message_id, "status": msg.status,
-        "already_delivered": False, "sent_at": msg.sent_at.isoformat(),
-        "mode": "simulated", "disclaimer": SIMULATED_DISCLAIMER,
+        "message_id": msg.message_id,
+        "status": msg.status,
+        "already_delivered": False,
+        "sent_at": msg.sent_at.isoformat(),
+        "mode": "simulated",
+        "disclaimer": SIMULATED_DISCLAIMER,
     }
 
 
 @router.post("/whatsapp/{message_id}/opt-out")
-def opt_out_whatsapp(message_id: int, db: Session = Depends(get_db),
-                     user: User = Depends(require_role(*STAFF))):
+def opt_out_whatsapp(
+    message_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     msg = db.get(WhatsAppMessage, message_id)
     if not msg:
         raise HTTPException(404, "WhatsApp message not found")
@@ -124,20 +154,35 @@ def opt_out_whatsapp(message_id: int, db: Session = Depends(get_db),
 
 
 @router.get("/courses/{course_id}/whatsapp")
-def list_whatsapp(course_id: int, db: Session = Depends(get_db),
-                  user: User = Depends(require_role(*STAFF))):
+def list_whatsapp(
+    course_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> list[dict[str, Any]]:
     get_course_for_user(db, user, course_id)
-    rows = (db.query(WhatsAppMessage, Student)
-            .join(Student, Student.student_id == WhatsAppMessage.student_id)
-            .filter(WhatsAppMessage.course_id == course_id)
-            .order_by(WhatsAppMessage.created_at.desc()).all())
-    return [{
-        "message_id": m.message_id, "student_id": m.student_id,
-        "usn": s.usn, "student_name": s.name, "parent_phone": m.parent_phone,
-        "parent_opt_in": m.parent_opt_in, "template_name": m.template_name,
-        "message_text": m.message_text, "status": m.status,
-        "drafted_by": m.drafted_by, "approved_by": m.approved_by,
-        "mode": "simulated",
-        "created_at": m.created_at.isoformat() if m.created_at else None,
-        "sent_at": m.sent_at.isoformat() if m.sent_at else None,
-    } for m, s in rows]
+    rows = (
+        db.query(WhatsAppMessage, Student)
+        .join(Student, Student.student_id == WhatsAppMessage.student_id)
+        .filter(WhatsAppMessage.course_id == course_id)
+        .order_by(WhatsAppMessage.created_at.desc())
+        .all()
+    )
+    return [
+        {
+            "message_id": m.message_id,
+            "student_id": m.student_id,
+            "usn": s.usn,
+            "student_name": s.name,
+            "parent_phone": m.parent_phone,
+            "parent_opt_in": m.parent_opt_in,
+            "template_name": m.template_name,
+            "message_text": m.message_text,
+            "status": m.status,
+            "drafted_by": m.drafted_by,
+            "approved_by": m.approved_by,
+            "mode": "simulated",
+            "created_at": m.created_at.isoformat() if m.created_at else None,
+            "sent_at": m.sent_at.isoformat() if m.sent_at else None,
+        }
+        for m, s in rows
+    ]

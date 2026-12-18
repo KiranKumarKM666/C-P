@@ -1,13 +1,25 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from pydantic import Field as PydField
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..auth import get_course_for_user, get_current_user, require_role
+from ..auth import get_course_for_user, require_role
 from ..config import SETTINGS
 from ..database import get_db
-from ..models import Advisory, Course, Intervention, Student, User
+from ..models import (
+    Advisory,
+    Attendance,
+    CorrectionRequest,
+    Course,
+    Intervention,
+    Mark,
+    Student,
+    User,
+)
 from ..schemas import ApproveIn, DraftIn, InterventionIn, InterventionUpdateIn
 from ..services import ai
 from ..services.analytics import course_summary, strip_internal
@@ -23,8 +35,11 @@ class GenerateAdvisoryIn(BaseModel):
 
 
 @router.get("/advisories")
-def list_course_advisories(course_id: int, db: Session = Depends(get_db),
-                           user: User = Depends(require_role(*STAFF))):
+def list_course_advisories(
+    course_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> list[dict[str, Any]]:
     get_course_for_user(db, user, course_id)
     rows = (
         db.query(Advisory, Student)
@@ -33,23 +48,29 @@ def list_course_advisories(course_id: int, db: Session = Depends(get_db),
         .order_by(Advisory.created_at.desc())
         .all()
     )
-    return [{
-        "advisory_id": a.advisory_id,
-        "student_id": s.student_id,
-        "usn": s.usn,
-        "student_name": s.name,
-        "issue_type": a.issue_type,
-        "risk_level": a.risk_level,
-        "ai_draft": a.ai_draft,
-        "final_message": a.final_message,
-        "faculty_approved": bool(a.faculty_approved),
-        "approved_at": a.approved_at.isoformat() if a.approved_at else None,
-    } for a, s in rows]
+    return [
+        {
+            "advisory_id": a.advisory_id,
+            "student_id": s.student_id,
+            "usn": s.usn,
+            "student_name": s.name,
+            "issue_type": a.issue_type,
+            "risk_level": a.risk_level,
+            "ai_draft": a.ai_draft,
+            "final_message": a.final_message,
+            "faculty_approved": bool(a.faculty_approved),
+            "approved_at": a.approved_at.isoformat() if a.approved_at else None,
+        }
+        for a, s in rows
+    ]
 
 
 @router.post("/advisories/generate", status_code=201)
-def generate_advisory(body: GenerateAdvisoryIn, db: Session = Depends(get_db),
-                      user: User = Depends(require_role(*STAFF))):
+def generate_advisory(
+    body: GenerateAdvisoryIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     issue = body.issue_type
     if not issue:
         course = get_course_for_user(db, user, body.course_id)
@@ -63,17 +84,29 @@ def generate_advisory(body: GenerateAdvisoryIn, db: Session = Depends(get_db),
 
 
 @router.post("/advisories/draft", status_code=201)
-def draft(body: DraftIn, db: Session = Depends(get_db),
-          user: User = Depends(require_role(*STAFF))):
+def draft(
+    body: DraftIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     course = get_course_for_user(db, user, body.course_id)
     student = db.get(Student, body.student_id)
     if not student or student.course_id != course.course_id:
         raise HTTPException(404, "Student not found in this course")
-    row = next(r for r in course_summary(db, course.course_id)
-               if r["student_id"] == student.student_id)
-    result = ai.generate_draft(student.name, course.course_name,
-                               row["attendance_pct"], row["cie_pct"], body.issue_type)
-    why_list = row["reasons"] or [f"Attendance: {row['attendance_pct']}% (required: {SETTINGS['critical_below']:g}%)"]
+    row = next(
+        r for r in course_summary(db, course.course_id)
+        if r["student_id"] == student.student_id
+    )
+    result = ai.generate_draft(
+        student.name,
+        course.course_name,
+        row["attendance_pct"],
+        row["cie_pct"],
+        body.issue_type,
+    )
+    why_list = row["reasons"] or [
+        f"Attendance: {row['attendance_pct']}% (required: {SETTINGS['critical_below']:g}%)"
+    ]
     impact_lines = []
     if row["attendance_pct"] is not None and row["attendance_pct"] < SETTINGS["critical_below"]:
         impact_lines.append("Student may become ineligible for exams due to attendance deficit.")
@@ -90,31 +123,45 @@ def draft(body: DraftIn, db: Session = Depends(get_db),
     structured_draft = (
         f"Student: {student.name} ({student.usn}) | Course: {course.course_code}\n"
         f"Risk Level: {row['risk_level']}\n\n"
-        f"Why flagged:\n- " + "\n- ".join(why_list) + "\n\n"
-        f"Possible impact:\n- " + "\n- ".join(impact_lines) + "\n\n"
-        f"Recommended actions:\n" + "\n".join(actions)
+        "Why flagged:\n- " + "\n- ".join(why_list) + "\n\n"
+        "Possible impact:\n- " + "\n- ".join(impact_lines) + "\n\n"
+        "Recommended actions:\n" + "\n".join(actions)
     )
     adv = Advisory(
-        student_id=student.student_id, course_id=course.course_id,
-        issue_type=body.issue_type, risk_level=row["risk_level"],
-        why_flagged="\n".join(why_list), possible_impact="\n".join(impact_lines),
+        student_id=student.student_id,
+        course_id=course.course_id,
+        issue_type=body.issue_type,
+        risk_level=row["risk_level"],
+        why_flagged="\n".join(why_list),
+        possible_impact="\n".join(impact_lines),
         recommended_actions="\n".join(actions),
-        ai_draft=structured_draft, generated_by=user.name,
+        ai_draft=structured_draft,
+        generated_by=user.name,
     )
     db.add(adv)
     db.commit()
     return {
-        "advisory_id": adv.advisory_id, "ai_draft": structured_draft,
-        "draft": structured_draft, "risk_level": row["risk_level"],
-        "why_flagged": why_list, "possible_impact": impact_lines, "recommended_actions": actions,
-        "provider": result["provider"], "warnings": result["warnings"],
-        "attendance_pct": row["attendance_pct"], "cie_pct": row["cie_pct"],
+        "advisory_id": adv.advisory_id,
+        "ai_draft": structured_draft,
+        "draft": structured_draft,
+        "risk_level": row["risk_level"],
+        "why_flagged": why_list,
+        "possible_impact": impact_lines,
+        "recommended_actions": actions,
+        "provider": result["provider"],
+        "warnings": result["warnings"],
+        "attendance_pct": row["attendance_pct"],
+        "cie_pct": row["cie_pct"],
     }
 
 
 @router.post("/advisories/{advisory_id}/approve")
-def approve(advisory_id: int, body: ApproveIn, db: Session = Depends(get_db),
-            user: User = Depends(require_role(*STAFF))):
+def approve(
+    advisory_id: int,
+    body: ApproveIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     adv = db.get(Advisory, advisory_id)
     if not adv:
         raise HTTPException(404, "Advisory not found")
@@ -125,38 +172,57 @@ def approve(advisory_id: int, body: ApproveIn, db: Session = Depends(get_db),
     adv.edited_by = user.name
     adv.approved_by = user.name
     adv.faculty_approved = True
-    adv.approved_at = datetime.now(timezone.utc)
+    adv.approved_at = datetime.now(UTC)
     db.commit()
     return {"advisory_id": adv.advisory_id, "approved": True}
 
 
 @router.get("/courses/{course_id}/advisories")
-def list_advisories(course_id: int, db: Session = Depends(get_db),
-                    user: User = Depends(require_role(*STAFF))):
+def list_advisories(
+    course_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> list[dict[str, Any]]:
     get_course_for_user(db, user, course_id)
-    rows = (db.query(Advisory, Student).join(Student, Student.student_id == Advisory.student_id)
-            .filter(Advisory.course_id == course_id, Advisory.faculty_approved.is_(True))
-            .order_by(Advisory.approved_at.desc()).all())
-    return [{"advisory_id": a.advisory_id, "student": s.name, "usn": s.usn,
-             "issue_type": a.issue_type, "final_message": a.final_message,
-             "approved_at": a.approved_at.isoformat() if a.approved_at else None}
-            for a, s in rows]
+    rows = (
+        db.query(Advisory, Student)
+        .join(Student, Student.student_id == Advisory.student_id)
+        .filter(Advisory.course_id == course_id, Advisory.faculty_approved.is_(True))
+        .order_by(Advisory.approved_at.desc())
+        .all()
+    )
+    return [
+        {
+            "advisory_id": a.advisory_id,
+            "student": s.name,
+            "usn": s.usn,
+            "issue_type": a.issue_type,
+            "final_message": a.final_message,
+            "approved_at": a.approved_at.isoformat() if a.approved_at else None,
+        }
+        for a, s in rows
+    ]
 
 
 @router.get("/student/me")
-def my_records(db: Session = Depends(get_db), user: User = Depends(require_role("student"))):
+def my_records(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("student"))],
+) -> dict[str, Any]:
     """Students see only their own record and only approved advisories."""
     out = []
-    for s in db.query(Student).filter(Student.email == user.email).all():
+    for s in db.query(Student).filter(func.lower(Student.email) == user.email.lower()).all():
         summary_rows = strip_internal(course_summary(db, s.course_id))
         row = next((r for r in summary_rows if r["student_id"] == s.student_id), None)
         if not row:
             continue
         course = db.get(Course, s.course_id)
-        advs = (db.query(Advisory).filter(Advisory.student_id == s.student_id,
-                                          Advisory.faculty_approved.is_(True)).all())
-        # Build CIE score details for the bar chart
-        from ..models import Mark
+        if not course:
+            continue
+        advs = db.query(Advisory).filter(
+            Advisory.student_id == s.student_id,
+            Advisory.faculty_approved.is_(True),
+        ).all()
         marks = db.query(Mark).filter(
             Mark.student_id == s.student_id,
             Mark.is_absent.is_(False),
@@ -176,6 +242,8 @@ def my_records(db: Session = Depends(get_db), user: User = Depends(require_role(
             "course_name": course.course_name,
             "course_code": course.course_code,
             "semester": course.semester,
+            "faculty_id": course.faculty_id,
+            "faculty_name": course.faculty.name if course.faculty else None,
             "attendance_pct": row["attendance_pct"],
             "attendance_status": row["attendance_status"],
             "attended": row["attended"],
@@ -191,48 +259,62 @@ def my_records(db: Session = Depends(get_db), user: User = Depends(require_role(
                 for a in advs
             ],
         })
-    # Return in a wrapper the React StudentPortal expects: { courses: [...] }
     return {"courses": out}
 
 
 @router.get("/student-portal")
-def student_portal_records(db: Session = Depends(get_db), user: User = Depends(require_role("student"))):
+def student_portal_records(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("student"))],
+) -> dict[str, Any]:
     """Recent period-wise attendance scoped strictly to the logged-in student."""
-    from ..models import Attendance
     rows = (
         db.query(Attendance, Student, Course)
         .join(Student, Student.student_id == Attendance.student_id)
         .join(Course, Course.course_id == Attendance.course_id)
-        .filter(Student.email == user.email)
+        .filter(func.lower(Student.email) == user.email.lower())
         .order_by(Attendance.date.desc(), Attendance.period.desc(), Attendance.attendance_id.desc())
         .limit(40)
         .all()
     )
     return {
-        "recent_attendance": [{
-            "attendance_id": a.attendance_id,
-            "course_id": a.course_id,
-            "course_code": c.course_code,
-            "date": a.date.isoformat(),
-            "period": a.period,
-            "status": a.status,
-            "is_locked": bool(a.is_locked),
-        } for a, _s, c in rows]
+        "recent_attendance": [
+            {
+                "attendance_id": a.attendance_id,
+                "course_id": a.course_id,
+                "course_code": c.course_code,
+                "date": a.date.isoformat(),
+                "period": a.period,
+                "status": a.status,
+                "is_locked": bool(a.is_locked),
+            }
+            for a, _s, c in rows
+        ]
     }
 
 
 @router.post("/interventions", status_code=201)
-def create_intervention(body: InterventionIn, db: Session = Depends(get_db),
-                        user: User = Depends(require_role(*STAFF))):
+def create_intervention(
+    body: InterventionIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     get_course_for_user(db, user, body.course_id)
     student = db.get(Student, body.student_id)
     if not student or student.course_id != body.course_id:
         raise HTTPException(404, "Student not found in this course")
     inv = Intervention(
-        advisory_id=body.advisory_id, student_id=body.student_id, course_id=body.course_id,
-        issue=body.issue.strip(), risk_level=body.risk_level, action=body.action.strip(),
-        assigned_to=body.assigned_to.strip(), due_date=body.due_date,
-        follow_up_date=body.follow_up_date, notes=body.notes, created_by=user.name,
+        advisory_id=body.advisory_id,
+        student_id=body.student_id,
+        course_id=body.course_id,
+        issue=body.issue.strip(),
+        risk_level=body.risk_level,
+        action=body.action.strip(),
+        assigned_to=body.assigned_to.strip(),
+        due_date=body.due_date,
+        follow_up_date=body.follow_up_date,
+        notes=body.notes,
+        created_by=user.name,
     )
     db.add(inv)
     if body.advisory_id:
@@ -244,29 +326,49 @@ def create_intervention(body: InterventionIn, db: Session = Depends(get_db),
 
 
 @router.get("/courses/{course_id}/interventions")
-def list_interventions(course_id: int, db: Session = Depends(get_db),
-                       user: User = Depends(require_role(*STAFF))):
+def list_interventions(
+    course_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> list[dict[str, Any]]:
     get_course_for_user(db, user, course_id)
-    rows = (db.query(Intervention, Student)
-            .join(Student, Student.student_id == Intervention.student_id)
-            .filter(Intervention.course_id == course_id)
-            .order_by(Intervention.created_at.desc()).all())
-    return [{
-        "intervention_id": inv.intervention_id, "advisory_id": inv.advisory_id,
-        "student_id": inv.student_id, "usn": s.usn, "student_name": s.name,
-        "issue": inv.issue, "risk_level": inv.risk_level, "action": inv.action,
-        "assigned_to": inv.assigned_to,
-        "due_date": inv.due_date.isoformat() if inv.due_date else None,
-        "status": inv.status,
-        "follow_up_date": inv.follow_up_date.isoformat() if inv.follow_up_date else None,
-        "outcome": inv.outcome, "notes": inv.notes, "created_by": inv.created_by,
-        "created_at": inv.created_at.isoformat() if inv.created_at else None,
-    } for inv, s in rows]
+    rows = (
+        db.query(Intervention, Student)
+        .join(Student, Student.student_id == Intervention.student_id)
+        .filter(Intervention.course_id == course_id)
+        .order_by(Intervention.created_at.desc())
+        .all()
+    )
+    return [
+        {
+            "intervention_id": inv.intervention_id,
+            "advisory_id": inv.advisory_id,
+            "student_id": inv.student_id,
+            "usn": s.usn,
+            "student_name": s.name,
+            "issue": inv.issue,
+            "risk_level": inv.risk_level,
+            "action": inv.action,
+            "assigned_to": inv.assigned_to,
+            "due_date": inv.due_date.isoformat() if inv.due_date else None,
+            "status": inv.status,
+            "follow_up_date": inv.follow_up_date.isoformat() if inv.follow_up_date else None,
+            "outcome": inv.outcome,
+            "notes": inv.notes,
+            "created_by": inv.created_by,
+            "created_at": inv.created_at.isoformat() if inv.created_at else None,
+        }
+        for inv, s in rows
+    ]
 
 
 @router.patch("/interventions/{intervention_id}")
-def update_intervention(intervention_id: int, body: InterventionUpdateIn, db: Session = Depends(get_db),
-                        user: User = Depends(require_role(*STAFF))):
+def update_intervention(
+    intervention_id: int,
+    body: InterventionUpdateIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
     inv = db.get(Intervention, intervention_id)
     if not inv:
         raise HTTPException(404, "Intervention not found")
@@ -279,16 +381,13 @@ def update_intervention(intervention_id: int, body: InterventionUpdateIn, db: Se
         inv.follow_up_date = body.follow_up_date
     if body.notes is not None:
         inv.notes = body.notes
-    inv.updated_at = datetime.now(timezone.utc)
+    inv.updated_at = datetime.now(UTC)
     if inv.status == "Completed" and inv.advisory_id:
         adv = db.get(Advisory, inv.advisory_id)
         if adv:
             adv.follow_up_completed = True
     db.commit()
     return {"intervention_id": inv.intervention_id, "status": inv.status, "outcome": inv.outcome}
-
-
-from pydantic import BaseModel, Field as PydField
 
 
 class StudentContestIn(BaseModel):
@@ -298,10 +397,12 @@ class StudentContestIn(BaseModel):
 
 
 @router.post("/student/correction-request", status_code=201)
-def student_contest_mark(body: StudentContestIn, db: Session = Depends(get_db),
-                         user: User = Depends(require_role("student"))):
+def student_contest_mark(
+    body: StudentContestIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("student"))],
+) -> dict[str, Any]:
     """Contestability: students can submit a correction request for their own marks."""
-    from ..models import CorrectionRequest, Mark
     mark = db.get(Mark, body.mark_id)
     if not mark:
         raise HTTPException(404, "Mark record not found")
@@ -311,10 +412,15 @@ def student_contest_mark(body: StudentContestIn, db: Session = Depends(get_db),
     if body.requested_marks > mark.max_marks:
         raise HTTPException(400, f"Requested marks cannot exceed {mark.max_marks}")
     cr = CorrectionRequest(
-        mark_id=mark.mark_id, student_id=stu.student_id, course_id=mark.course_id,
-        assessment_name=mark.assessment_name, current_marks=mark.marks_obtained,
-        requested_marks=body.requested_marks, reason=f"[Student Appeal] {body.reason.strip()}",
-        requested_by_id=user.user_id, requested_by_name=user.name,
+        mark_id=mark.mark_id,
+        student_id=stu.student_id,
+        course_id=mark.course_id,
+        assessment_name=mark.assessment_name,
+        current_marks=mark.marks_obtained,
+        requested_marks=body.requested_marks,
+        reason=f"[Student Appeal] {body.reason.strip()}",
+        requested_by_id=user.user_id,
+        requested_by_name=user.name,
     )
     db.add(cr)
     db.commit()

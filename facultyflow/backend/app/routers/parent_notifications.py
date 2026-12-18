@@ -4,7 +4,7 @@ import hmac
 import json
 import os
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -14,13 +14,32 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_course_for_user, require_role
 from ..database import get_db
-from ..models import Attendance, ClassSession, CourseOffering, GuardianLink, Intervention, Student, User
-from ..services.parent_notifications import (
-    LIVE_CONSENT_PREFIX, PHONE, AttendanceAlertState, ParentDelivery, ParentRequestReceipt,
-    absence_params, digest, eligible, enabled,
-    enqueue, insert_once, institution_now, low_params, report_parts, utc,
+from ..models import (
+    Attendance,
+    ClassSession,
+    CourseOffering,
+    GuardianLink,
+    Intervention,
+    Student,
+    User,
 )
-
+from ..services.parent_notifications import (
+    LIVE_CONSENT_PREFIX,
+    PHONE,
+    AttendanceAlertState,
+    ParentDelivery,
+    ParentRequestReceipt,
+    absence_params,
+    digest,
+    eligible,
+    enabled,
+    enqueue,
+    insert_once,
+    institution_now,
+    low_params,
+    report_parts,
+    utc,
+)
 from .phase1_academic import write_audit
 
 router = APIRouter(prefix="/parent-notifications", tags=["parent notifications"])
@@ -28,11 +47,11 @@ staff = require_role("faculty", "admin")
 Kind = Literal["absence", "low_attendance", "marks_report", "performance", "intervention", "custom"]
 
 
-def same_secret(expected, supplied):
+def same_secret(expected: str | None, supplied: str | None) -> bool:
     return bool(expected and hmac.compare_digest(expected.encode(), (supplied or "").encode()))
 
 
-def worker_auth(x_facultyflow_worker_key: str = Header(default="")):
+def worker_auth(x_facultyflow_worker_key: Annotated[str, Header()] = "") -> None:
     if not same_secret(os.getenv("PARENT_WHATSAPP_WORKER_KEY"), x_facultyflow_worker_key):
         raise HTTPException(401, "Invalid worker credential")
     if not enabled():
@@ -47,7 +66,13 @@ class ParentRequest(BaseModel):
     request_key: str = Field(min_length=12, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
 
 
-def request_notification(course_id, body, db, user, kind):
+def request_notification(
+    course_id: int,
+    body: ParentRequest,
+    db: Session,
+    user: User,
+    kind: Kind,
+) -> dict[str, Any]:
     course = get_course_for_user(db, user, course_id)
     student = db.get(Student, body.student_id)
     if not student or student.course_id != course_id:
@@ -64,8 +89,12 @@ def request_notification(course_id, body, db, user, kind):
         parts = [params] if params else []
     else:
         class_date = body.class_date or institution_now().date()
-        query = db.query(Attendance).filter_by(student_id=student.student_id, course_id=course_id,
-                                               date=class_date, status="Absent")
+        query = db.query(Attendance).filter_by(
+            student_id=student.student_id,
+            course_id=course_id,
+            date=class_date,
+            status="Absent",
+        )
         if body.period is not None:
             query = query.filter_by(period=body.period)
         records = query.order_by(Attendance.period).limit(2).all()
@@ -77,9 +106,12 @@ def request_notification(course_id, body, db, user, kind):
         parts = [absence_params(student, course, record)]
     if not parts:
         raise HTTPException(409, "No qualifying academic record")
-    if not insert_once(db, ParentRequestReceipt, {
-        "key": digest(f"{request_key}:{student.student_id}"), "student_id": student.student_id,
-    }, ["key"]):
+    if not insert_once(
+        db,
+        ParentRequestReceipt,
+        {"key": digest(f"{request_key}:{student.student_id}"), "student_id": student.student_id},
+        ["key"],
+    ):
         return {"queued": 0, "duplicate": True}
     queued = enqueue(db, student, kind, body.action, request_key, parts, actor=user.user_id, source_id=source_id)
     if queued:
@@ -90,37 +122,72 @@ def request_notification(course_id, body, db, user, kind):
 
 
 @router.post("/courses/{course_id}/marks-report", status_code=202)
-def marks_report(course_id: int, body: ParentRequest, db: Session = Depends(get_db), user: User = Depends(staff)):
+def marks_report(
+    course_id: int,
+    body: ParentRequest,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(staff)],
+) -> dict[str, Any]:
     if body.action != "marks_report":
         raise HTTPException(422, "Use the marks_report action")
     return request_notification(course_id, body, db, user, "marks_report")
 
 
 @router.post("/courses/{course_id}/request", status_code=202)
-def custom_request(course_id: int, body: ParentRequest, db: Session = Depends(get_db), user: User = Depends(staff)):
+def custom_request(
+    course_id: int,
+    body: ParentRequest,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(staff)],
+) -> dict[str, Any]:
     return request_notification(course_id, body, db, user, "custom")
 
 
 @router.get("/courses/{course_id}/history")
-def history(course_id: int, before: int | None = None, db: Session = Depends(get_db), user: User = Depends(staff)):
+def history(
+    course_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(staff)],
+    before: int | None = None,
+) -> list[dict[str, Any]]:
     get_course_for_user(db, user, course_id)
     rows = db.query(ParentDelivery).filter_by(course_id=course_id)
     if before is not None:
         rows = rows.filter(ParentDelivery.id < before)
     return [
-        dict(id=row.id, student_id=row.student_id, kind=row.kind, purpose=row.purpose, status=row.status,
-             requested_by=row.requested_by, attempts=row.attempts, created_at=utc(row.created_at),
-             failure=row.failure, updated_at=utc(row.updated_at))
+        {
+            "id": row.id,
+            "student_id": row.student_id,
+            "kind": row.kind,
+            "purpose": row.purpose,
+            "status": row.status,
+            "requested_by": row.requested_by,
+            "attempts": row.attempts,
+            "created_at": utc(row.created_at),
+            "failure": row.failure,
+            "updated_at": utc(row.updated_at),
+        }
         for row in rows.order_by(ParentDelivery.id.desc()).limit(100)
     ]
 
 
 @router.get("/students/{student_id}/guardians")
-def guardians(student_id: int, db: Session = Depends(get_db), user: User = Depends(require_role("admin"))):
+def guardians(
+    student_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    _user: Annotated[User, Depends(require_role("admin"))],
+) -> list[dict[str, Any]]:
     return [
-        dict(link_id=g.link_id, guardian_name=g.guardian_name, phone=g.phone, verified=g.verified,
-             opt_in=g.opt_in, allow_marks=g.allow_marks, revoked_at=g.revoked_at,
-             live_consent=eligible(g, "absence"))
+        {
+            "link_id": g.link_id,
+            "guardian_name": g.guardian_name,
+            "phone": g.phone,
+            "verified": g.verified,
+            "opt_in": g.opt_in,
+            "allow_marks": g.allow_marks,
+            "revoked_at": g.revoked_at,
+            "live_consent": eligible(g, "absence"),
+        }
         for g in db.query(GuardianLink).filter_by(student_id=student_id).order_by(GuardianLink.link_id)
     ]
 
@@ -135,16 +202,25 @@ class GuardianRegistration(BaseModel):
 
 
 @router.put("/students/{student_id}/guardians")
-def register_guardian(student_id: int, body: GuardianRegistration, db: Session = Depends(get_db),
-                      user: User = Depends(require_role("admin"))):
+def register_guardian(
+    student_id: int,
+    body: GuardianRegistration,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("admin"))],
+) -> dict[str, int]:
     if not PHONE.fullmatch(body.phone) or not body.guardian_name.strip() or len(body.consent_reference.strip()) < 3:
         raise HTTPException(422, "Enter a guardian name, international phone number and consent reference")
     if not db.query(Student).filter_by(student_id=student_id).with_for_update().one_or_none():
         raise HTTPException(404, "Student not found")
-    guardian = (db.query(GuardianLink).filter_by(student_id=student_id, phone=body.phone)
-                .order_by(GuardianLink.link_id).with_for_update().first())
+    guardian = (
+        db.query(GuardianLink)
+        .filter_by(student_id=student_id, phone=body.phone)
+        .order_by(GuardianLink.link_id)
+        .with_for_update()
+        .first()
+    )
     if guardian is None:
-        guardian = GuardianLink(student_id=student_id, phone=body.phone)
+        guardian = GuardianLink(student_id=student_id, phone=body.phone, guardian_name=body.guardian_name.strip())
         db.add(guardian)
     guardian.guardian_name = body.guardian_name.strip()
     guardian.verified = True
@@ -161,7 +237,11 @@ def register_guardian(student_id: int, body: GuardianRegistration, db: Session =
 
 
 @router.post("/guardians/{link_id}/revoke")
-def revoke(link_id: int, db: Session = Depends(get_db), user: User = Depends(require_role("admin"))):
+def revoke(
+    link_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role("admin"))],
+) -> dict[str, Any]:
     g = db.query(GuardianLink).filter_by(link_id=link_id).with_for_update().one_or_none()
     if not g:
         raise HTTPException(404, "Guardian contact not found")
@@ -173,7 +253,7 @@ def revoke(link_id: int, db: Session = Depends(get_db), user: User = Depends(req
 
 
 @router.post("/worker/scan-attendance", dependencies=[Depends(worker_auth)])
-def scan_attendance(db: Session = Depends(get_db)):
+def scan_attendance(db: Annotated[Session, Depends(get_db)]) -> dict[str, int]:
     reminder_days = int(os.getenv("PARENT_ATTENDANCE_REMINDER_DAYS", "7"))
     if not 1 <= reminder_days <= 365:
         raise HTTPException(503, "Invalid attendance reminder interval")
@@ -181,11 +261,23 @@ def scan_attendance(db: Session = Depends(get_db)):
     queued = 0
     prior_id = 0
     while True:
-        students = (db.query(Student).filter(Student.student_id > prior_id)
-                    .filter(db.query(GuardianLink.link_id).filter(
-                        GuardianLink.student_id == Student.student_id, GuardianLink.opt_in.is_(True),
-                        GuardianLink.verified.is_(True), GuardianLink.revoked_at.is_(None),
-                    ).exists()).order_by(Student.student_id).limit(100).all())
+        students = (
+            db.query(Student)
+            .filter(Student.student_id > prior_id)
+            .filter(
+                db.query(GuardianLink.link_id)
+                .filter(
+                    GuardianLink.student_id == Student.student_id,
+                    GuardianLink.opt_in.is_(True),
+                    GuardianLink.verified.is_(True),
+                    GuardianLink.revoked_at.is_(None),
+                )
+                .exists()
+            )
+            .order_by(Student.student_id)
+            .limit(100)
+            .all()
+        )
         if not students:
             return {"queued": queued}
         prior_id = students[-1].student_id
@@ -195,8 +287,14 @@ def scan_attendance(db: Session = Depends(get_db)):
             state = db.query(AttendanceAlertState).filter_by(student_id=student.student_id).with_for_update().one()
             last = state.last_queued_at
             if params and (not state.below or last is None or now - utc(last) >= timedelta(days=reminder_days)):
-                count = enqueue(db, student, "low_attendance", "low_attendance",
-                                f"threshold:{now.isoformat()}", [params])
+                count = enqueue(
+                    db,
+                    student,
+                    "low_attendance",
+                    "low_attendance",
+                    f"threshold:{now.isoformat()}",
+                    [params],
+                )
                 if count:
                     state.last_queued_at = now
                     queued += count
@@ -204,7 +302,7 @@ def scan_attendance(db: Session = Depends(get_db)):
         db.commit()
 
 
-def set_status(row, state, failure=None):
+def set_status(row: ParentDelivery, state: str, failure: str | None = None) -> None:
     row.status = state
     row.failure = failure
     row.updated_at = datetime.now(UTC)
@@ -213,16 +311,31 @@ def set_status(row, state, failure=None):
 
 
 @router.post("/worker/claim/{kind}", dependencies=[Depends(worker_auth)])
-def claim(kind: Kind, db: Session = Depends(get_db)):
+def claim(kind: Kind, db: Annotated[Session, Depends(get_db)]) -> dict[str, list[dict[str, Any]]]:
     now = datetime.now(UTC)
-    expired = (db.query(ParentDelivery).filter_by(kind=kind, status="sending")
-               .filter(ParentDelivery.available_at <= now).with_for_update(skip_locked=True).limit(100).all())
+    expired = (
+        db.query(ParentDelivery)
+        .filter_by(kind=kind, status="sending")
+        .filter(ParentDelivery.available_at <= now)
+        .with_for_update(skip_locked=True)
+        .limit(100)
+        .all()
+    )
     for row in expired:
         set_status(row, "unknown", "claim_expired")
-    rows = (db.query(ParentDelivery).filter(ParentDelivery.kind == kind, ParentDelivery.status == "queued",
-                                          ParentDelivery.available_at <= now)
-            .order_by(ParentDelivery.available_at, ParentDelivery.id).with_for_update(skip_locked=True).limit(25).all())
-    jobs = []
+    rows = (
+        db.query(ParentDelivery)
+        .filter(
+            ParentDelivery.kind == kind,
+            ParentDelivery.status == "queued",
+            ParentDelivery.available_at <= now,
+        )
+        .order_by(ParentDelivery.available_at, ParentDelivery.id)
+        .with_for_update(skip_locked=True)
+        .limit(25)
+        .all()
+    )
+    jobs: list[dict[str, Any]] = []
     local_hour = institution_now().hour
     for row in rows:
         if now - utc(row.created_at) > timedelta(hours=48):
@@ -234,29 +347,39 @@ def claim(kind: Kind, db: Session = Depends(get_db)):
             set_status(row, "queued", "template_unconfigured")
             continue
         guardian = db.query(GuardianLink).filter_by(link_id=row.guardian_id).with_for_update().one_or_none()
-        if not eligible(guardian, row.purpose) or digest(guardian.phone) != row.phone_hash:
+        if not guardian or not eligible(guardian, row.purpose) or digest(guardian.phone) != row.phone_hash:
             set_status(row, "skipped", "contact_ineligible")
             continue
         if row.purpose == "absence":
-            record = db.get(Attendance, row.source_id)
+            record = db.get(Attendance, row.source_id) if row.source_id else None
             if not record or record.status != "Absent":
                 set_status(row, "skipped", "attendance_corrected")
                 continue
-            cancelled = (db.query(ClassSession.session_id)
-                         .join(CourseOffering, CourseOffering.offering_id == ClassSession.offering_id)
-                         .filter(CourseOffering.course_id == row.course_id, ClassSession.date == record.date,
-                                 ClassSession.period_start <= record.period, ClassSession.period_end >= record.period,
-                                 ClassSession.status == "Cancelled").first())
+            cancelled = (
+                db.query(ClassSession.session_id)
+                .join(CourseOffering, CourseOffering.offering_id == ClassSession.offering_id)
+                .filter(
+                    CourseOffering.course_id == row.course_id,
+                    ClassSession.date == record.date,
+                    ClassSession.period_start <= record.period,
+                    ClassSession.period_end >= record.period,
+                    ClassSession.status == "Cancelled",
+                )
+                .first()
+            )
             if cancelled:
                 set_status(row, "skipped", "class_cancelled")
                 continue
         if row.purpose == "intervention":
-            intervention = db.get(Intervention, row.source_id)
+            intervention = db.get(Intervention, row.source_id) if row.source_id else None
             if not intervention or intervention.status == "Completed":
                 set_status(row, "skipped", "intervention_closed")
                 continue
         if row.purpose == "low_attendance":
             student = db.get(Student, row.student_id)
+            if not student:
+                set_status(row, "skipped", "student_missing")
+                continue
             params = low_params(db, student, student.course)
             if not params:
                 set_status(row, "skipped", "attendance_recovered")
@@ -276,13 +399,19 @@ def claim(kind: Kind, db: Session = Depends(get_db)):
         jobs.append({
             "claim_token": row.claim_token,
             "message": {
-                "messaging_product": "whatsapp", "to": guardian.phone[1:], "type": "template",
+                "messaging_product": "whatsapp",
+                "to": guardian.phone[1:],
+                "type": "template",
                 "biz_opaque_callback_data": row.claim_token,
                 "template": {
-                    "name": template, "language": {"code": os.getenv("PARENT_WHATSAPP_TEMPLATE_LANGUAGE", "en_US")},
-                    "components": [{"type": "body", "parameters": [
-                        {"type": "text", "text": " ".join(value.split())} for value in params
-                    ]}],
+                    "name": template,
+                    "language": {"code": os.getenv("PARENT_WHATSAPP_TEMPLATE_LANGUAGE", "en_US")},
+                    "components": [
+                        {
+                            "type": "body",
+                            "parameters": [{"type": "text", "text": " ".join(value.split())} for value in params],
+                        }
+                    ],
                 },
             },
         })
@@ -298,11 +427,12 @@ class Outcome(BaseModel):
 
 
 @router.post("/worker/outcome", dependencies=[Depends(worker_auth)])
-def outcome(body: Outcome, db: Session = Depends(get_db)):
+def outcome(body: Outcome, db: Annotated[Session, Depends(get_db)]) -> dict[str, bool]:
     row = db.query(ParentDelivery).filter_by(claim_token=body.claim_token).with_for_update().one_or_none()
-    if not row or (row.status != "sending" and not (
-        row.status == "unknown" and body.outcome == "accepted" and body.provider_id
-    )):
+    if not row or (
+        row.status != "sending"
+        and not (row.status == "unknown" and body.outcome == "accepted" and body.provider_id)
+    ):
         return {"recorded": False}
     if body.outcome == "accepted" and body.provider_id:
         row.provider_id = body.provider_id
@@ -320,7 +450,7 @@ def outcome(body: Outcome, db: Session = Depends(get_db)):
 
 
 @router.get("/meta")
-def verify_meta(request: Request):
+def verify_meta(request: Request) -> PlainTextResponse:
     query = request.query_params
     if query.get("hub.mode") != "subscribe" or not same_secret(
         os.getenv("PARENT_WHATSAPP_VERIFY_TOKEN"), query.get("hub.verify_token")
@@ -333,7 +463,7 @@ def verify_meta(request: Request):
 
 
 @router.post("/meta")
-async def meta_status(request: Request, db: Session = Depends(get_db)):
+async def meta_status(request: Request, db: Annotated[Session, Depends(get_db)]) -> dict[str, bool]:
     raw = await request.body()
     secret = os.getenv("PARENT_WHATSAPP_APP_SECRET")
     signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest() if secret else None
@@ -349,8 +479,11 @@ async def meta_status(request: Request, db: Session = Depends(get_db)):
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             value = change.get("value", {})
-            if (change.get("field") != "messages" or not expected_phone_id
-                    or value.get("metadata", {}).get("phone_number_id") != expected_phone_id):
+            if (
+                change.get("field") != "messages"
+                or not expected_phone_id
+                or value.get("metadata", {}).get("phone_number_id") != expected_phone_id
+            ):
                 continue
             for receipt in value.get("statuses", []):
                 state = receipt.get("status")

@@ -6,13 +6,34 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, event, inspect
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    event,
+    inspect,
+)
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from ..database import Base
-from ..models import Assessment, Attendance, ClassSession, Course, CourseOffering, GuardianLink, Intervention, Mark, MarkRecord, Student
+from ..models import (
+    Assessment,
+    Attendance,
+    ClassSession,
+    Course,
+    CourseOffering,
+    GuardianLink,
+    Intervention,
+    Mark,
+    MarkRecord,
+    Student,
+)
 from .policy_calc import compute_attendance_with_policy, get_effective_policy
 
 KINDS = ("absence", "low_attendance", "marks_report", "performance", "intervention", "custom")
@@ -102,12 +123,21 @@ def enqueue(db, student, kind, purpose, key, parts, *, actor=None, source_id=Non
             continue
         phone_hash = digest(guardian.phone)
         for index, params in enumerate(parts):
-            count += insert_once(db, ParentDelivery, dict(
-                event_key=digest(f"{key}:{student.student_id}:{phone_hash}:{index}"),
-                student_id=student.student_id, course_id=student.course_id, guardian_id=guardian.link_id,
-                phone_hash=phone_hash, kind=kind, purpose=purpose, params=params,
-                requested_by=actor, created_at=now, updated_at=now, available_at=now, source_id=source_id,
-            ), ["event_key"])
+            count += insert_once(db, ParentDelivery, {
+                "event_key": digest(f"{key}:{student.student_id}:{phone_hash}:{index}"),
+                "student_id": student.student_id,
+                "course_id": student.course_id,
+                "guardian_id": guardian.link_id,
+                "phone_hash": phone_hash,
+                "kind": kind,
+                "purpose": purpose,
+                "params": params,
+                "requested_by": actor,
+                "created_at": now,
+                "updated_at": now,
+                "available_at": now,
+                "source_id": source_id,
+            }, ["event_key"])
     return count
 
 

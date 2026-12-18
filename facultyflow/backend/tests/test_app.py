@@ -3,13 +3,20 @@ import tempfile
 
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ["SEED_DEMO_DATA"] = "true"
+os.environ.setdefault("SEED_ADMIN_PASSWORD", "BitmAdmin@2026")
+os.environ.setdefault("SEED_FACULTY_PASSWORD", "BitmFaculty@2026")
+os.environ.setdefault("SEED_STUDENT_PASSWORD", "BitmStudent@2026")
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
 
-from app import seed  # noqa: E402
-from app.config import SETTINGS  # noqa: E402
-from app.main import app  # noqa: E402
-from app.services.analytics import attendance_pct, classify  # noqa: E402
+from app import seed
+from app.config import SETTINGS
+from app.main import app
+from app.services.analytics import attendance_pct, classify
+
+ADMIN_PW = os.environ["SEED_ADMIN_PASSWORD"]
+FACULTY_PW = os.environ["SEED_FACULTY_PASSWORD"]
+STUDENT_PW = os.environ["SEED_STUDENT_PASSWORD"]
 
 seed.main()
 client = TestClient(app)
@@ -35,7 +42,7 @@ def test_bad_login():
 
 
 def test_settings_match_admin_frontend_contract():
-    admin = login("hod@college.edu", "admin123")
+    admin = login("hod@college.edu", ADMIN_PW)
     original = SETTINGS.copy()
     frontend_settings = {
         "attendance_critical": 72,
@@ -65,6 +72,7 @@ def test_settings_match_admin_frontend_contract():
         assert SETTINGS == legacy
     finally:
         SETTINGS.update(original)
+        client.put("/api/settings", headers=admin, json=original)
 
 
 def test_spa_dashboard_refresh_and_api_separation():
@@ -79,19 +87,20 @@ def test_spa_dashboard_refresh_and_api_separation():
 
 
 def test_access_control():
-    meera, ravi = login("meera@college.edu", "faculty123"), login("ravi@college.edu", "faculty123")
-    courses = client.get("/api/courses", headers=meera).json()
+    vidyavathi = login("vidyavathi@bitm.edu", FACULTY_PW)
+    likitha = login("likitha@bitm.edu", FACULTY_PW)
+    courses = client.get("/api/courses", headers=vidyavathi).json()
     cid = courses[0]["course_id"]
-    assert client.get(f"/api/courses/{cid}/students", headers=meera).status_code == 200
-    assert client.get(f"/api/courses/{cid}/students", headers=ravi).status_code == 403
+    assert client.get(f"/api/courses/{cid}/students", headers=vidyavathi).status_code == 200
+    assert client.get(f"/api/courses/{cid}/students", headers=likitha).status_code == 403
     assert client.get("/api/courses").status_code == 401
-    stu = login("asha@college.edu", "student123")
+    stu = login("3br25ai001@student.college.edu", STUDENT_PW)
     assert client.get("/api/courses", headers=stu).status_code == 403
-    assert client.post("/api/users", headers=meera, json={}).status_code == 403
+    assert client.post("/api/users", headers=vidyavathi, json={}).status_code == 403
 
 
 def test_marks_validation():
-    h = login("meera@college.edu", "faculty123")
+    h = login("vidyavathi@bitm.edu", FACULTY_PW)
     cid = client.get("/api/courses", headers=h).json()[0]["course_id"]
     sid = client.get(f"/api/courses/{cid}/students", headers=h).json()[0]["student_id"]
     base = {"course_id": cid, "assessment_name": "T", "max_marks": 25}
@@ -105,7 +114,7 @@ def test_marks_validation():
 
 
 def test_attendance_validation_and_future_date():
-    h = login("meera@college.edu", "faculty123")
+    h = login("vidyavathi@bitm.edu", FACULTY_PW)
     cid = client.get("/api/courses", headers=h).json()[0]["course_id"]
     sid = client.get(f"/api/courses/{cid}/students", headers=h).json()[0]["student_id"]
     r = client.post("/api/attendance", headers=h, json={"course_id": cid, "date": "2999-01-01",
@@ -117,35 +126,38 @@ def test_attendance_validation_and_future_date():
 
 
 def test_same_usn_can_be_enrolled_in_different_courses():
-    hod = login("hod@college.edu", "admin123")
+    hod = login("hod@college.edu", ADMIN_PW)
     users = client.get("/api/users", headers=hod).json()
-    ravi = next(u for u in users if u["email"] == "ravi@college.edu")
+    likitha = next(u for u in users if u["email"] == "likitha@bitm.edu")
     course = client.post("/api/courses", headers=hod, json={
         "course_name": "Cross Course Test",
         "course_code": "CCT999",
-        "semester": 2,
-        "faculty_id": ravi["user_id"],
+        "semester": 3,
+        "faculty_id": likitha["user_id"],
     })
     assert course.status_code == 201
     cid = course.json()["course_id"]
 
-    # The seed roster already contains this USN in its original course.
+    # The seed roster already contains this USN in its original course (1BAI305).
     r = client.post(f"/api/courses/{cid}/students", headers=hod, json={
-        "usn": "1XX23CS001",
-        "name": "Asha Rao",
-        "email": "asha@college.edu",
+        "usn": "3BR25AI001",
+        "name": "Aarav Sharma",
+        "email": "3br25ai001@student.college.edu",
     })
     assert r.status_code == 201
+    body = r.json()
+    assert body["activation_mode"] == "generated_temp_password"
+    assert "default_password" not in body
 
 
 def test_deficits_upload_ai_reports():
-    h = login("meera@college.edu", "faculty123")
+    h = login("vidyavathi@bitm.edu", FACULTY_PW)
     cid = client.get("/api/courses", headers=h).json()[0]["course_id"]
     d = client.get(f"/api/courses/{cid}/deficits", headers=h).json()
     assert d and all(x["reasons"] for x in d)
     assert d[0]["priority"] in ("High", "Medium")
 
-    csv = b"usn,date,status\n1XX23CS001,2026-01-05,Present\nNOPE,2026-01-05,Present\n1XX23CS001,2026-01-05,Absent\n"
+    csv = b"usn,date,status\n3BR25AI001,2026-01-05,Present\nNOPE,2026-01-05,Present\n3BR25AI001,2026-01-05,Absent\n"
     r = client.post(f"/api/attendance/upload?course_id={cid}", headers=h, files={"file": ("a.csv", csv)})
     assert r.status_code == 200 and r.json()["imported"] == 1 and len(r.json()["errors"]) == 2
     r = client.post(f"/api/attendance/upload?course_id={cid}", headers=h, files={"file": ("a.txt", b"x")})

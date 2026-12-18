@@ -1,5 +1,5 @@
 import datetime as dt
-from typing import Literal, Optional
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_course_for_user, require_role
 from ..database import get_db
-from ..models import Attendance, AttendanceAuditLog, Student, User
+from ..models import Attendance, AttendanceAuditLog, User
+from ..schemas import campus_today
 from ..services import ocr_parser
 
 router = APIRouter(tags=["ocr-attendance"])
@@ -17,7 +18,7 @@ STAFF = ("faculty", "admin")
 class OcrConfirmRecord(BaseModel):
     student_id: int
     status: Literal["Present", "Absent", "Late", "On Duty", "Excused"]
-    reason: Optional[str] = None
+    reason: str | None = None
 
 
 class OcrConfirmIn(BaseModel):
@@ -31,12 +32,12 @@ class OcrConfirmIn(BaseModel):
 
 @router.post("/attendance/ocr/parse")
 def parse_ocr_attendance(
-    course_id: int = Form(...),
-    text: str = Form(default=""),
-    file: UploadFile | None = File(default=None),
-    db: Session = Depends(get_db),
-    user: User = Depends(require_role(*STAFF)),
-):
+    course_id: Annotated[int, Form(...)],
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+    text: Annotated[str, Form()] = "",
+    file: Annotated[UploadFile | None, File()] = None,
+) -> dict[str, Any]:
     course = get_course_for_user(db, user, course_id)
     ocr_provider = "text_input"
     extracted_text = text or ""
@@ -46,7 +47,7 @@ def parse_ocr_attendance(
         try:
             img_text, ocr_provider = ocr_parser.extract_text_from_image(raw, file.filename or "")
         except ValueError as exc:
-            raise HTTPException(400, str(exc))
+            raise HTTPException(400, str(exc)) from None
         if img_text and not extracted_text.strip():
             extracted_text = img_text
 
@@ -62,10 +63,10 @@ def parse_ocr_attendance(
 @router.post("/attendance/ocr/confirm")
 def confirm_ocr_attendance(
     body: OcrConfirmIn,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_role(*STAFF)),
-):
-    if body.date > dt.date.today():
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, Any]:
+    if body.date > campus_today():
         raise HTTPException(400, "Date cannot be in the future")
     course = get_course_for_user(db, user, body.course_id)
     roster_ids = {s.student_id for s in course.students}

@@ -2,7 +2,8 @@
 import hashlib
 import io
 import re
-from typing import Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from . import ocr_parser
 
@@ -32,7 +33,7 @@ TOKEN_RE = re.compile(r"\b(\d[A-Z0-9]{2,}|\d{2,4})\b", re.IGNORECASE)
 
 
 def detect_content_type(raw: bytes, filename: str = "") -> str:
-    if raw.startswith(b"\x89PNG\r\n\x1a\n") or raw.startswith(b"\xff\xd8\xff") or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
+    if raw.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
         return "image"
     if raw.startswith(b"PK\x03\x04"):
         return "xlsx"
@@ -62,22 +63,22 @@ def _match_token(tok: str, roster: list) -> tuple[str, list]:
     return "unmatched", []
 
 
-def parse_attendance_source(raw: bytes, filename: str, roster: Iterable, override_text: str | None = None) -> dict:
+def parse_attendance_source(raw: bytes, filename: str, roster: Iterable[Any], override_text: str | None = None) -> dict[str, Any]:
     if len(raw) > MAX_FILE_BYTES:
         raise ValueError("File exceeds 10 MB limit")
     roster_list = list(roster)
     file_hash = hashlib.sha256(raw).hexdigest()
     ctype = detect_content_type(raw, filename)
 
-    rows_out = []
-    seen = set()
-    detected_headings = set()
+    rows_out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    detected_headings: set[str] = set()
     has_inline = False
-    conflicts = []
-    unmatched = []
-    ambiguous = []
-    duplicates = []
-    ocr_provider = None
+    conflicts: list[dict[str, Any]] = []
+    unmatched: list[dict[str, Any]] = []
+    ambiguous: list[dict[str, Any]] = []
+    duplicates: list[dict[str, Any]] = []
+    ocr_provider: str | None = None
     extracted_text = ""
     requires_transcription = False
 
@@ -89,7 +90,7 @@ def parse_attendance_source(raw: bytes, filename: str, roster: Iterable, overrid
         requires_transcription = bool(not extracted_text.strip())
         lines = [ln.strip() for ln in extracted_text.splitlines() if ln.strip()]
     elif ctype in ("csv", "xlsx"):
-        import pandas as pd
+        import pandas as pd  # type: ignore[import-untyped]
         source_type = ctype
         df = pd.read_csv(io.BytesIO(raw), dtype=str, keep_default_na=False) if ctype == "csv" else pd.read_excel(io.BytesIO(raw), dtype=str, keep_default_na=False)
         df.columns = [str(c).strip().lower() for c in df.columns]
@@ -171,18 +172,18 @@ def parse_attendance_source(raw: bytes, filename: str, roster: Iterable, overrid
                 continue
             seen.add(tok_up)
             kind, matches = _match_token(tok_up, roster_list)
-            if kind == "matched":
+            if kind == "matched" and st is not None:
                 s = matches[0]
                 rows_out.append({
                     "source_token": tok_up, "student_id": s.student_id, "usn": s.usn, "name": s.name,
                     "proposed_status": st, "confidence": 0.95, "source_location": f"Line {line_no}",
                 })
-            elif kind == "ambiguous":
+            elif kind == "ambiguous" and st is not None:
                 ambiguous.append({
                     "source_token": tok_up, "proposed_status": st, "source_location": f"Line {line_no}",
                     "candidates": [{"student_id": c.student_id, "usn": c.usn, "name": c.name} for c in matches],
                 })
-            else:
+            elif st is not None:
                 unmatched.append({"source_token": tok_up, "proposed_status": st, "source_location": f"Line {line_no}"})
             continue
 
@@ -201,18 +202,18 @@ def parse_attendance_source(raw: bytes, filename: str, roster: Iterable, overrid
                 conflicts.append({"line": line_no, "token": tok_up, "error": "No ABSENT/PRESENT heading found"})
                 continue
             kind, matches = _match_token(tok_up, roster_list)
-            if kind == "matched":
+            if kind == "matched" and st is not None:
                 s = matches[0]
                 rows_out.append({
                     "source_token": tok_up, "student_id": s.student_id, "usn": s.usn, "name": s.name,
                     "proposed_status": st, "confidence": 0.95, "source_location": f"Line {line_no}",
                 })
-            elif kind == "ambiguous":
+            elif kind == "ambiguous" and st is not None:
                 ambiguous.append({
                     "source_token": tok_up, "proposed_status": st, "source_location": f"Line {line_no}",
                     "candidates": [{"student_id": c.student_id, "usn": c.usn, "name": c.name} for c in matches],
                 })
-            else:
+            elif st is not None:
                 unmatched.append({"source_token": tok_up, "proposed_status": st, "source_location": f"Line {line_no}"})
 
     # Mixed ABSENT and PRESENT headings in one TXT/OCR list -> conflict blocking commit
@@ -265,8 +266,12 @@ def _evaluate_mark_value(val_raw: str, max_marks: float) -> tuple[bool, str, flo
     return True, ("Zero" if num == 0 else "Scored"), num, None
 
 
-def _parse_marks_lines(raw_text: str, max_marks: float, roster_list: list) -> tuple[list, list, list, list, list]:
-    rows, errors, duplicates, unmatched, ambiguous = [], [], [], [], []
+def _parse_marks_lines(raw_text: str, max_marks: float, roster_list: list[Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    rows: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    duplicates: list[dict[str, Any]] = []
+    unmatched: list[dict[str, Any]] = []
+    ambiguous: list[dict[str, Any]] = []
     seen = set()
     for ln_no, raw_ln in enumerate((raw_text or "").splitlines(), 1):
         line = raw_ln.strip()
@@ -305,7 +310,7 @@ def _parse_marks_lines(raw_text: str, max_marks: float, roster_list: list) -> tu
     return rows, errors, duplicates, unmatched, ambiguous
 
 
-def parse_marks_source(raw: bytes, filename: str, max_marks: float, roster: Iterable, override_text: str | None = None) -> dict:
+def parse_marks_source(raw: bytes, filename: str, max_marks: float, roster: Iterable[Any], override_text: str | None = None) -> dict[str, Any]:
     """Parse CSV, Excel, TXT, or Photo OCR marks sources against an offering roster."""
     if len(raw) > MAX_FILE_BYTES:
         raise ValueError("File exceeds 10 MB limit")
@@ -313,10 +318,14 @@ def parse_marks_source(raw: bytes, filename: str, max_marks: float, roster: Iter
     file_hash = hashlib.sha256(raw).hexdigest()
     ctype = detect_content_type(raw, filename)
 
-    ocr_provider = None
+    ocr_provider: str | None = None
     extracted_text = ""
     requires_transcription = False
-    rows, errors, duplicates, unmatched, ambiguous = [], [], [], [], []
+    rows: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    duplicates: list[dict[str, Any]] = []
+    unmatched: list[dict[str, Any]] = []
+    ambiguous: list[dict[str, Any]] = []
 
     if ctype == "image":
         txt, ocr_mode = ocr_parser.extract_text_from_image(raw, filename or "marks.png")
@@ -327,7 +336,7 @@ def parse_marks_source(raw: bytes, filename: str, max_marks: float, roster: Iter
         if extracted_text.strip():
             rows, errors, duplicates, unmatched, ambiguous = _parse_marks_lines(extracted_text, max_marks, roster_list)
     elif ctype in ("csv", "xlsx"):
-        import pandas as pd
+        import pandas as pd  # type: ignore[import-untyped]
         source_type = ctype
         df = pd.read_csv(io.BytesIO(raw), dtype=str, keep_default_na=False) if ctype == "csv" else pd.read_excel(io.BytesIO(raw), dtype=str, keep_default_na=False)
         df.columns = [str(c).strip().lower() for c in df.columns]

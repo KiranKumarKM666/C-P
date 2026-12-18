@@ -1,7 +1,13 @@
 """OCR & Notepad roll-call parser with strict roster-only matching (proposals only, never auto-commits)."""
 import io
+import logging
 import re
-from typing import Iterable
+from collections.abc import Iterable
+from typing import Any
+
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+logger = logging.getLogger(__name__)
 
 PARSER_VERSION = "ocr-roster-parser-v1.0"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -22,7 +28,7 @@ LABEL_MAP = {
     "e": "Excused",
 }
 
-# Matches full USNs (e.g. 1XX23CS042) or numeric suffix fragments (e.g. 042, 007)
+# Matches full USNs (e.g. 3BR25AI042) or numeric suffix fragments (e.g. 042, 007)
 TOKEN_RE = re.compile(r"\b(\d[A-Z0-9]{2,}|\d{2,4})\b", re.IGNORECASE)
 LABEL_RE = re.compile(r"\b(on\s*duty|onduty|absentees|absent|present|excused|late|od|p|a|l|e)\b", re.IGNORECASE)
 
@@ -36,25 +42,24 @@ def extract_text_from_image(raw: bytes, filename: str) -> tuple[str, str]:
         raise ValueError("Only PNG, JPG, JPEG, and WEBP images are supported")
 
     try:
-        from PIL import Image, ImageOps
-        img = Image.open(io.BytesIO(raw))
-        img = ImageOps.exif_transpose(img).convert("L")
-        img = ImageOps.autocontrast(img)
-    except Exception:
-        raise ValueError("Invalid or unreadable image file")
+        img_raw = Image.open(io.BytesIO(raw))
+        img_l = ImageOps.exif_transpose(img_raw).convert("L")
+        img = ImageOps.autocontrast(img_l)
+    except (UnidentifiedImageError, OSError, ValueError):
+        raise ValueError("Invalid or unreadable image file") from None
 
     try:
-        import pytesseract
+        import pytesseract  # type: ignore[import-not-found]
         text = pytesseract.image_to_string(img)
         if text and text.strip():
             return text.strip(), "tesseract_local"
-    except Exception:
-        pass
+    except (ImportError, OSError, RuntimeError) as exc:
+        logger.debug("Optional pytesseract OCR unavailable: %s", exc)
 
     return "", "simulated_offline"
 
 
-def parse_roll_call(text: str, roster: Iterable) -> dict:
+def parse_roll_call(text: str, roster: Iterable[Any]) -> dict[str, Any]:
     """Parse pasted roll-call text against the selected course roster without auto-committing."""
     roster_list = list(roster)
     proposals = []
