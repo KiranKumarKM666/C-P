@@ -62,3 +62,27 @@ Existing FacultyFlow bearer tokens are required on course and guardian endpoints
 Guardian registration is an admin-only `PUT /api/parent-notifications/students/{student_id}/guardians`. It requires `guardian_name`, `phone`, `consent_reference` and optional `allow_marks`, `quiet_hours_start` and `quiet_hours_end`. Supplying matching quiet-hour start and end values disables quiet-hour delay for that contact. Use `POST /api/parent-notifications/guardians/{link_id}/revoke` to withdraw recorded consent.
 
 References: [n8n workflow scheduling](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.scheduletrigger/) · [Meta WhatsApp Cloud API examples](https://github.com/fbsamples/whatsapp-api-examples).
+
+## Teacher attendance workflows (07–11)
+
+Teachers send attendance over WhatsApp; FacultyFlow previews it and records it after the teacher replies `YES`. Design, message format and API: [../docs/WHATSAPP_N8N_ARCHITECTURE.md](../docs/WHATSAPP_N8N_ARCHITECTURE.md). Meta setup: [../docs/WHATSAPP_META_SETUP.md](../docs/WHATSAPP_META_SETUP.md). Operations and test checklist: [../docs/WHATSAPP_OPERATIONS.md](../docs/WHATSAPP_OPERATIONS.md).
+
+| File | Workflow | Role |
+| --- | --- | --- |
+| `07-teacher-whatsapp-inbound-router.json` | FacultyFlow - WhatsApp Inbound Router | Runs instantly when FacultyFlow pings its webhook (plus a 15-minute safety schedule), claims queued teacher messages and routes each by `route` |
+| `08-teacher-parse-validate-attendance.json` | FacultyFlow - Parse and Validate Attendance | Sub-workflow: asks FacultyFlow for the preview (parsing, USN matching and authorization run in the backend); photos are downloaded from Meta and uploaded unchanged |
+| `09-teacher-attendance-confirmation.json` | FacultyFlow - Attendance Confirmation | Sub-workflow: `YES`/`NO` through FacultyFlow |
+| `10-teacher-whatsapp-send-message.json` | FacultyFlow - WhatsApp Send Message | Sub-workflow: sends the reply via the Graph API (previews get Yes/No buttons) and records the outcome |
+| `11-teacher-error-operations-handler.json` | FacultyFlow - Error and Operations Handler | Error workflow: posts safe failure metadata to an operator webhook |
+
+Setup:
+
+1. Import 08, 09, 10 and 11 first, then 07. All exports are inactive and have execution saving off.
+2. Create an HTTP Header Auth credential `FacultyFlow teacher worker header` with header `X-FacultyFlow-Worker-Key` and the value of `TEACHER_WHATSAPP_WORKER_KEY`. This is a separate secret from the parent worker key. Create (or reuse) a **WhatsApp API** credential named `WhatsApp account` with a Meta system-user access token, and select it in **Send WhatsApp text**, **Get photo link from Meta** and **Download original photo**.
+3. Replace `https://YOUR-FACULTYFLOW-HOST` in every FacultyFlow node. In 10, replace `YOUR_PHONE_NUMBER_ID` with the sending number's Phone Number ID (Graph API `v23.0` is preset).
+4. In 07, replace the webhook path `REPLACE-WITH-A-LONG-RANDOM-PATH` with a long random string (for example `python -c "import uuid;print(uuid.uuid4().hex)"`). After publishing, set the backend variable `TEACHER_WHATSAPP_N8N_WAKE_URL` to the node's **Production URL**. The ping carries no data; claiming still needs the worker key.
+5. In 07, open **Parse and validate attendance**, **Confirm or cancel** and **Send reply** and select the imported 08, 09 and 10 workflows; the exported IDs are placeholders. In 11, replace the operator webhook URL with your Slack/Teams/incoming-webhook URL.
+6. In the settings of 07–10, set **Error workflow** to 11 (publish 11 first; n8n refuses an unpublished error workflow).
+7. Publish 08, 09 and 10, then 07. n8n refuses to publish a workflow that calls an unpublished sub-workflow. Test with Meta's test number and verified test recipients before production.
+
+Retries: FacultyFlow calls retry up to 3 times, which is safe because the backend returns the stored reply for a repeated call. The Graph send is not retried automatically, to avoid duplicate WhatsApp messages. A 429 is requeued by FacultyFlow with backoff, and a timeout is recorded as `unknown` and reconciled by Meta's signed status webhook.

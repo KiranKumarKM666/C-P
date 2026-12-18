@@ -1,0 +1,102 @@
+{
+  "name": "FacultyFlow - Attendance Confirmation",
+  "active": false,
+  "nodes": [
+    {
+      "name": "When called by router",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "cdcc4cc9-a024-54d5-8f31-b71e10f3ce8c"
+    },
+    {
+      "name": "Allow only confirm or cancel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "if (!['confirm', 'cancel'].includes($json.route)) throw new Error('Unexpected route')\nreturn { json: { event_id: $json.event_id, claim_token: $json.claim_token, route: $json.route } }"
+      },
+      "id": "7c314235-2f90-51a7-9de7-bebba49c6b81"
+    },
+    {
+      "name": "Confirm or cancel in FacultyFlow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://YOUR-FACULTYFLOW-HOST/api/teacher-whatsapp/worker/events/{{ $json.event_id }}/{{ $json.route }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { claim_token: $json.claim_token } }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow teacher worker header"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "0fa921a3-93ae-5c86-85b3-cfa8861bfa88"
+    }
+  ],
+  "connections": {
+    "When called by router": {
+      "main": [
+        [
+          {
+            "node": "Allow only confirm or cancel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allow only confirm or cancel": {
+      "main": [
+        [
+          {
+            "node": "Confirm or cancel in FacultyFlow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 120,
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}

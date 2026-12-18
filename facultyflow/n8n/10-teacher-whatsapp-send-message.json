@@ -1,0 +1,152 @@
+{
+  "name": "FacultyFlow - WhatsApp Send Message",
+  "active": false,
+  "nodes": [
+    {
+      "name": "When called by router",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "f7eb2378-dde0-5dc2-b084-1f74cdd8c6c8"
+    },
+    {
+      "name": "Send WhatsApp text",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v23.0/YOUR_PHONE_NUMBER_ID/messages",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ Object.assign({ messaging_product: 'whatsapp', recipient_type: 'individual', to: $json.to, biz_opaque_callback_data: 'tw:' + $json.claim_token }, $json.buttons ? { type: 'interactive', interactive: { type: 'button', body: { text: $json.reply }, action: { buttons: [ { type: 'reply', reply: { id: 'YES', title: 'Yes' } }, { type: 'reply', reply: { id: 'NO', title: 'No' } } ] } } } : { type: 'text', text: { preview_url: false, body: $json.reply } }) }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi"
+      },
+      "credentials": {
+        "whatsAppApi": {
+          "name": "WhatsApp account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "46506a56-d523-5701-a507-75af735012df"
+    },
+    {
+      "name": "Classify provider outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const start = $('When called by router').item.json\nconst status = Number($json.statusCode)\nconst providerId = $json.body?.messages?.[0]?.id\nconst retryHeader = $json.headers?.['retry-after']\nconst seconds = Number(retryHeader)\nconst time = Number.isFinite(seconds) ? seconds : (Date.parse(retryHeader) - Date.now()) / 1000\nlet result = 'unknown'\nif (status >= 200 && status < 300 && typeof providerId === 'string') result = 'accepted'\nelse if (status === 429) result = 'rate_limited'\nelse if (status >= 400 && status < 500 && status !== 408) result = 'rejected'\nreturn { json: {\n  event_id: start.event_id,\n  claim_token: start.claim_token,\n  outcome: result,\n  provider_id: result === 'accepted' ? providerId : null,\n  retry_after_seconds: Number.isFinite(time) ? Math.max(0, Math.min(86400, Math.ceil(time))) : 0\n} }"
+      },
+      "id": "9fa35ef0-7718-59fd-90a6-29f1f255d3d4"
+    },
+    {
+      "name": "Record outcome in FacultyFlow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://YOUR-FACULTYFLOW-HOST/api/teacher-whatsapp/worker/events/{{ $json.event_id }}/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { claim_token: $json.claim_token, outcome: $json.outcome, provider_id: $json.provider_id, retry_after_seconds: $json.retry_after_seconds } }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow teacher worker header"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "823f0403-2ad9-5925-97b9-f922aca2eede"
+    }
+  ],
+  "connections": {
+    "When called by router": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp text": {
+      "main": [
+        [
+          {
+            "node": "Classify provider outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify provider outcome": {
+      "main": [
+        [
+          {
+            "node": "Record outcome in FacultyFlow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 120,
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}
