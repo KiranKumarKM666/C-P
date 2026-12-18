@@ -179,26 +179,32 @@ def template_draft(name, course, attendance, cie, issue_type):
 
 # ── Provider call ────────────────────────────────────────────────────────────
 
-def _call_provider(prompt: str) -> str:
+def _call_provider(prompt: str, image: tuple[str, str] | None = None) -> str:
+    """image = (base64 of the original bytes, mime type) for vision requests."""
     p = config.AI_PROVIDER
-    t = config.AI_TIMEOUT
+    t = config.AI_TIMEOUT if image is None else max(config.AI_TIMEOUT, 60)
     if p == "gemini":
         url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
                f"{config.GEMINI_MODEL}:generateContent")
+        parts = [{"text": prompt}] + ([{"inline_data": {"mime_type": image[1], "data": image[0]}}] if image else [])
         r = httpx.post(url, params={"key": config.GEMINI_API_KEY}, timeout=t,
-                       json={"contents": [{"parts": [{"text": prompt}]}]})
+                       json={"contents": [{"parts": parts}]})
         r.raise_for_status()
         return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
     if p == "openai":
+        content = prompt if image is None else [
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": {"url": f"data:{image[1]};base64,{image[0]}", "detail": "high"}}]
         r = httpx.post("https://api.openai.com/v1/chat/completions", timeout=t,
                        headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"},
                        json={"model": config.OPENAI_MODEL,
-                             "messages": [{"role": "user", "content": prompt}]})
+                             "messages": [{"role": "user", "content": content}]})
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"].strip()
     if p == "ollama":
         r = httpx.post(f"{config.OLLAMA_URL}/api/generate", timeout=max(t, 60),
-                       json={"model": config.OLLAMA_MODEL, "prompt": prompt, "stream": False})
+                       json={"model": config.OLLAMA_MODEL, "prompt": prompt, "stream": False,
+                             **({"images": [image[0]]} if image else {})})
         r.raise_for_status()
         return r.json()["response"].strip()
     raise ValueError("mock")

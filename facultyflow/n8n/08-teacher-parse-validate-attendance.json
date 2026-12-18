@@ -1,0 +1,249 @@
+{
+  "name": "FacultyFlow - Parse and Validate Attendance",
+  "active": false,
+  "nodes": [
+    {
+      "name": "When called by router",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "3b736290-aacb-522c-acdc-8cdb4761dce4"
+    },
+    {
+      "name": "Is it a photo?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.route }}",
+              "rightValue": "image",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cf7b01ac-499e-56b3-b53f-07c20cddbd03"
+    },
+    {
+      "name": "Get photo link from Meta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        -112
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://graph.facebook.com/v23.0/{{ $json.media_id }}",
+        "options": {
+          "timeout": 15000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi"
+      },
+      "credentials": {
+        "whatsAppApi": {
+          "name": "WhatsApp account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "1f92a44f-c8c1-5999-a21d-7c845cdbf6fd"
+    },
+    {
+      "name": "Download original photo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        -112
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi"
+      },
+      "credentials": {
+        "whatsAppApi": {
+          "name": "WhatsApp account"
+        }
+      },
+      "id": "09eb528e-c9e4-5006-ba55-715a671dad53"
+    },
+    {
+      "name": "Upload original photo to FacultyFlow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        896,
+        -112
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://YOUR-FACULTYFLOW-HOST/api/teacher-whatsapp/worker/events/{{ $('When called by router').item.json.event_id }}/image/upload",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 120000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "claim_token",
+              "value": "={{ $('When called by router').item.json.claim_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow teacher worker header"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "id": "80c74d87-d4c7-5346-8612-e8c6f5255a23"
+    },
+    {
+      "name": "Preview attendance in FacultyFlow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        112
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://YOUR-FACULTYFLOW-HOST/api/teacher-whatsapp/worker/events/{{ $json.event_id }}/preview",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { claim_token: $json.claim_token } }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow teacher worker header"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "2b3ce412-8b25-51b1-b583-af52f2e963fc"
+    }
+  ],
+  "connections": {
+    "When called by router": {
+      "main": [
+        [
+          {
+            "node": "Is it a photo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it a photo?": {
+      "main": [
+        [
+          {
+            "node": "Get photo link from Meta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Preview attendance in FacultyFlow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get photo link from Meta": {
+      "main": [
+        [
+          {
+            "node": "Download original photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download original photo": {
+      "main": [
+        [
+          {
+            "node": "Upload original photo to FacultyFlow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 180,
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}

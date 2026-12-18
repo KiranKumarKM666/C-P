@@ -1,0 +1,394 @@
+{
+  "name": "FacultyFlow - WhatsApp Inbound Router",
+  "active": false,
+  "nodes": [
+    {
+      "name": "New WhatsApp message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -192
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "REPLACE-WITH-A-LONG-RANDOM-PATH",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "4d144920-009d-5043-9d00-f9536a650ded"
+    },
+    {
+      "name": "Safety check every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "04dccb0b-598c-5790-89d6-e5fbe57caffe"
+    },
+    {
+      "name": "Claim inbound messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        192
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-FACULTYFLOW-HOST/api/teacher-whatsapp/worker/claim",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow teacher worker header"
+        }
+      },
+      "id": "b72df008-054a-57da-bcac-3146fd1dc320"
+    },
+    {
+      "name": "Expand claimed events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        192
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.jobs.map(job => ({ json: job, pairedItem: { item: 0 } }))"
+      },
+      "id": "4949b15f-bb1c-5fe9-9721-563aae22f22b"
+    },
+    {
+      "name": "Route by message kind",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        672,
+        176
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "combinator": "or",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "preview",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "image",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "attendance"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "combinator": "or",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "confirm",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "cancel",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "confirmation"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "combinator": "or",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "help",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "help"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "624aa2f7-ca1d-54b2-b869-7b6fb5505f09"
+    },
+    {
+      "name": "Parse and validate attendance",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "REPLACE_WITH_ID_OF: FacultyFlow - Parse and Validate Attendance",
+          "cachedResultName": "FacultyFlow - Parse and Validate Attendance"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "a6ff1bc3-b686-50ff-b347-4f010849002b"
+    },
+    {
+      "name": "Confirm or cancel",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        896,
+        192
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "REPLACE_WITH_ID_OF: FacultyFlow - Attendance Confirmation",
+          "cachedResultName": "FacultyFlow - Attendance Confirmation"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "1b436e2c-527c-5a33-a831-b9f9d8fde55a"
+    },
+    {
+      "name": "Get help reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        896,
+        384
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://YOUR-FACULTYFLOW-HOST/api/teacher-whatsapp/worker/events/{{ $json.event_id }}/help",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { claim_token: $json.claim_token } }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "FacultyFlow teacher worker header"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "c981cfb0-c1bd-5335-a8ee-fd28791cc693"
+    },
+    {
+      "name": "Send reply",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        192
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "REPLACE_WITH_ID_OF: FacultyFlow - WhatsApp Send Message",
+          "cachedResultName": "FacultyFlow - WhatsApp Send Message"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "eaff99e6-a84f-5aa3-ace8-a0ab2c3dc891"
+    }
+  ],
+  "connections": {
+    "New WhatsApp message": {
+      "main": [
+        [
+          {
+            "node": "Claim inbound messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Safety check every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "Claim inbound messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim inbound messages": {
+      "main": [
+        [
+          {
+            "node": "Expand claimed events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand claimed events": {
+      "main": [
+        [
+          {
+            "node": "Route by message kind",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by message kind": {
+      "main": [
+        [
+          {
+            "node": "Parse and validate attendance",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Confirm or cancel",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get help reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse and validate attendance": {
+      "main": [
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm or cancel": {
+      "main": [
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get help reply": {
+      "main": [
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 300
+  }
+}

@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..auth import get_course_for_user, get_current_user, require_role
+from ..config import ENVIRONMENT
 from ..database import get_db
 from ..models import (
     AbsenceExplanation, AttendanceCorrectionRequest, ClassSession, Complaint,
@@ -501,6 +502,8 @@ def retry_delivery(delivery_id: int, db: Session = Depends(get_db), user: User =
 async def whatsapp_webhook(request: Request, x_hub_signature_256: Optional[str] = Header(None), db: Session = Depends(get_db)):
     raw = await request.body()
     app_secret = os.getenv("WHATSAPP_APP_SECRET", "").strip()
+    if not app_secret and ENVIRONMENT in ("production", "staging", "railway"):
+        raise HTTPException(503, "Webhook not configured")
     if app_secret:
         expected = "sha256=" + hmac.new(app_secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
         if not x_hub_signature_256 or not hmac.compare_digest(expected, x_hub_signature_256):

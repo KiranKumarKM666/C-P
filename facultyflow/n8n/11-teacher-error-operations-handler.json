@@ -1,0 +1,91 @@
+{
+  "name": "FacultyFlow - Error and Operations Handler",
+  "active": false,
+  "nodes": [
+    {
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {},
+      "id": "487cea52-e237-5b35-b3a3-6f4024b3da3d"
+    },
+    {
+      "name": "Build safe summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const e = $json.execution ?? {}\n// Strip long digit runs (phone numbers, IDs) from the error text before it leaves n8n.\nconst message = String(e.error?.message ?? 'Unknown error').replace(/\\d{6,}/g, '[redacted]').slice(0, 300)\nreturn [{ json: {\n  text: `FacultyFlow n8n failure: ${$json.workflow?.name ?? 'unknown workflow'} / ${e.lastNodeExecuted ?? 'unknown node'} (execution ${e.id ?? 'n/a'}): ${message}`,\n  workflow: $json.workflow?.name ?? null,\n  execution_id: e.id ?? null,\n  execution_url: e.url ?? null,\n  node: e.lastNodeExecuted ?? null,\n  at: new Date().toISOString()\n} }]"
+      },
+      "id": "bbb3e43b-26ef-5669-8f6e-112664e8376b"
+    },
+    {
+      "name": "Notify operator",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "REPLACE_WITH_OPERATOR_ALERT_WEBHOOK_URL",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "id": "d16e7510-276c-5b11-9af7-00e564c0500e"
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Build safe summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build safe summary": {
+      "main": [
+        [
+          {
+            "node": "Notify operator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 60
+  }
+}
