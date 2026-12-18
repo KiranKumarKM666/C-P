@@ -554,3 +554,21 @@ class StudentCredential(Base):
     __table_args__ = (
         Index("ix_student_credentials_usn_category", "usn", "category"),
     )
+
+
+class AssistantAttendancePreview(Base):
+    """Server-side, user-bound, single-use preview before committing assistant attendance."""
+
+    __tablename__ = "assistant_attendance_previews"
+    preview_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_by_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
+    course_id: Mapped[int] = mapped_column(Integer, ForeignKey("courses.course_id"), nullable=False, index=True)
+    section: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    attendance_date: Mapped[dt_date] = mapped_column(Date, nullable=False)
+    period: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    present_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    absent_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
