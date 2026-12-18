@@ -160,6 +160,7 @@ class StudentCreate(BaseModel):
     usn: str = Field(min_length=1, max_length=30)
     name: str = Field(min_length=1, max_length=100)
     email: str | None = None
+    sync_all_subjects: bool = False
 
     @field_validator("usn")
     @classmethod
@@ -733,3 +734,44 @@ class AttendanceSyncOut(BaseModel):
     total_synced: int
     present_records: list[AttendanceSyncRecordOut]
     absent_records: list[AttendanceSyncRecordOut]
+
+
+class AttendanceAllSubjectsIn(BaseModel):
+    date: dt.date
+    period: int = Field(default=1, ge=1, le=10)
+    present_usns: list[str] = Field(default_factory=list)
+    absent_usns: list[str] = Field(default_factory=list)
+    mark_all_students_absent: bool = False
+    mark_remaining_present: bool = False
+    use_scheduled_periods: bool = False
+    course_ids: list[int] | None = None
+    resolutions: dict[str, int] = Field(default_factory=dict)
+    status_overrides: dict[str, Literal["Present", "Late", "On Duty", "Excused"]] = Field(default_factory=dict)
+    reason: str | None = None
+
+    @field_validator("date")
+    @classmethod
+    def not_future(cls, v: dt.date) -> dt.date:
+        if v > campus_today():
+            raise ValueError("Date cannot be in the future")
+        return v
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = sanitize_text(v, max_len=240)
+        return cleaned or None
+
+
+class AttendanceAllSubjectsOut(BaseModel):
+    date: str
+    period: int
+    courses_updated: int
+    course_codes: list[str]
+    records_saved: int
+    present_saved: int
+    absent_saved: int
+    inserted: int
+    updated: int

@@ -28,7 +28,13 @@ from ..models import (
     WhatsAppMessage,
 )
 from ..schemas import CourseCreate, StudentCreate
-from ..seed import DEPARTMENT, SECTION, TERM
+from ..seed import (
+    BITM_SUBJECTS,
+    DEPARTMENT,
+    SECTION,
+    TERM,
+    sync_bitm_students_from_anchor,
+)
 from ..services import uploads
 from ..services.analytics import course_summary, detect_deficits, strip_internal
 from ..services.parent_notifications import (
@@ -188,11 +194,28 @@ def add_student(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_role(*STAFF))],
 ) -> dict[str, Any]:
-    get_course_for_user(db, user, course_id)
+    course = get_course_for_user(db, user, course_id)
     usn = body.usn.strip().upper()
     if db.query(Student).filter(Student.usn == usn, Student.course_id == course_id).first():
         raise HTTPException(409, f"USN {usn} already exists")
     s, stu_email = _enroll_student_with_user(db, course_id, usn, body.name, body.email)
+    db.flush()
+
+    synced_courses = 1
+    if body.sync_all_subjects:
+        bitm_codes = {m["course_code"] for m in BITM_SUBJECTS}
+        if course.course_code in bitm_codes:
+            q = db.query(Course).filter(Course.course_code.in_(bitm_codes))
+            if user.role == "faculty":
+                q = q.filter(Course.faculty_id == user.user_id)
+            for other in q.all():
+                if other.course_id == course_id:
+                    continue
+                exists = db.query(Student).filter(Student.usn == usn, Student.course_id == other.course_id).first()
+                if not exists:
+                    db.add(Student(usn=usn, name=s.name, email=stu_email, course_id=other.course_id))
+                    synced_courses += 1
+
     db.commit()
     return {
         "student_id": s.student_id,
@@ -200,7 +223,24 @@ def add_student(
         "name": s.name,
         "login_email": stu_email,
         "activation_mode": "generated_temp_password",
+        "synced_courses": synced_courses,
     }
+
+
+@router.post("/courses/sync-from-anchor")
+def sync_cohort_from_anchor(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> dict[str, int]:
+    """Enroll all students from 1BAI305 (DSA) into all accessible BITM subjects."""
+    allowed_cids: set[int] | None = None
+    if user.role == "faculty":
+        allowed_cids = {
+            cid for (cid,) in db.query(Course.course_id).filter(Course.faculty_id == user.user_id).all()
+        }
+    res = sync_bitm_students_from_anchor(db, allowed_course_ids=allowed_cids)
+    db.commit()
+    return res
 
 
 @router.post("/courses/{course_id}/students/demo", status_code=201)

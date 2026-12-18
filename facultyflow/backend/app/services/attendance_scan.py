@@ -1,5 +1,6 @@
 """Attendance file scanning, parsing, USN verification, and atomic DB sync."""
 import csv
+import datetime as dt
 import io
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -8,8 +9,18 @@ from fastapi import HTTPException
 from openpyxl import load_workbook  # type: ignore[import-untyped]
 from sqlalchemy.orm import Session
 
-from ..models import Attendance, AttendanceAuditLog, Student, User
+from ..models import (
+    Attendance,
+    AttendanceAuditLog,
+    Course,
+    CourseOffering,
+    Student,
+    TimetableSlot,
+    User,
+)
 from ..schemas import (
+    AttendanceAllSubjectsIn,
+    AttendanceAllSubjectsOut,
     AttendanceScanAmbiguousItem,
     AttendanceScanCandidate,
     AttendanceScanConflictItem,
@@ -615,6 +626,98 @@ def verify_token_lists(
     )
 
 
+def _apply_attendance_upsert(
+    db: Session,
+    *,
+    course_id: int,
+    date: dt.date,
+    period: int,
+    target_items: list[AttendanceScanMatchedItem],
+    norm_reasons: dict[str, str | None],
+    audit_reason: str,
+    user: User,
+) -> tuple[int, int, list[AttendanceSyncRecordOut], list[AttendanceSyncRecordOut]]:
+    """Atomically guard locks and upsert attendance + audit logs for one (course, date, period)."""
+    if not target_items:
+        return 0, 0, [], []
+    target_sids = [item.student_id for item in target_items]
+    existing_by_sid = {
+        rec.student_id: rec
+        for rec in db.query(Attendance).filter(
+            Attendance.course_id == course_id,
+            Attendance.date == date,
+            Attendance.period == period,
+            Attendance.student_id.in_(target_sids),
+        ).all()
+    }
+
+    for item in target_items:
+        rec = existing_by_sid.get(item.student_id)
+        if rec is not None and rec.is_locked and rec.status != item.status:
+            raise HTTPException(
+                400,
+                f"Attendance record for {item.usn} on {date.isoformat()} period {period} is locked",
+            )
+
+    inserted = 0
+    updated = 0
+    present_records: list[AttendanceSyncRecordOut] = []
+    absent_records: list[AttendanceSyncRecordOut] = []
+
+    for item in target_items:
+        reason = norm_reasons.get(item.usn) or norm_reasons.get(item.token) or item.reason
+        rec = existing_by_sid.get(item.student_id)
+        if rec is not None:
+            old_status = rec.status
+            if old_status != item.status:
+                rec.status = item.status
+                if reason is not None:
+                    rec.reason = reason
+                db.add(
+                    AttendanceAuditLog(
+                        attendance_id=rec.attendance_id,
+                        student_id=item.student_id,
+                        course_id=course_id,
+                        old_status=old_status,
+                        new_status=item.status,
+                        reason=reason or audit_reason,
+                        editor_id=user.user_id,
+                        editor_name=user.name,
+                    )
+                )
+            elif reason is not None and rec.reason != reason:
+                rec.reason = reason
+            updated += 1
+        else:
+            rec = Attendance(
+                student_id=item.student_id,
+                course_id=course_id,
+                date=date,
+                period=period,
+                status=item.status,
+                reason=reason,
+            )
+            db.add(rec)
+            db.flush()
+            existing_by_sid[item.student_id] = rec
+            inserted += 1
+
+        rec_out = AttendanceSyncRecordOut(
+            attendance_id=rec.attendance_id,
+            student_id=item.student_id,
+            usn=item.usn,
+            name=item.name,
+            period=period,
+            status=rec.status,
+        )
+        if item.status == "Absent":
+            absent_records.append(rec_out)
+        else:
+            present_records.append(rec_out)
+
+    return inserted, updated, present_records, absent_records
+
+
 def sync_attendance_records(
     db: Session,
     user: User,
@@ -683,82 +786,17 @@ def sync_attendance_records(
                         reason=None,
                     )
                 )
-    target_sids = [item.student_id for item in target_items]
 
-    existing_by_sid = {
-        rec.student_id: rec
-        for rec in db.query(Attendance).filter(
-            Attendance.course_id == body.course_id,
-            Attendance.date == body.date,
-            Attendance.period == body.period,
-            Attendance.student_id.in_(target_sids),
-        ).all()
-    }
-
-    # Atomic lock guard BEFORE any mutation
-    for item in target_items:
-        rec = existing_by_sid.get(item.student_id)
-        if rec is not None and rec.is_locked and rec.status != item.status:
-            raise HTTPException(
-                400,
-                f"Attendance record for {item.usn} on {body.date.isoformat()} period {body.period} is locked",
-            )
-
-    inserted = 0
-    updated = 0
-    present_records: list[AttendanceSyncRecordOut] = []
-    absent_records: list[AttendanceSyncRecordOut] = []
-
-    for item in target_items:
-        reason = norm_reasons.get(item.usn) or norm_reasons.get(item.token)
-        rec = existing_by_sid.get(item.student_id)
-        if rec is not None:
-            old_status = rec.status
-            if old_status != item.status:
-                rec.status = item.status
-                if reason is not None:
-                    rec.reason = reason
-                db.add(
-                    AttendanceAuditLog(
-                        attendance_id=rec.attendance_id,
-                        student_id=item.student_id,
-                        course_id=body.course_id,
-                        old_status=old_status,
-                        new_status=item.status,
-                        reason=reason or audit_reason,
-                        editor_id=user.user_id,
-                        editor_name=user.name,
-                    )
-                )
-            elif reason is not None and rec.reason != reason:
-                rec.reason = reason
-            updated += 1
-        else:
-            rec = Attendance(
-                student_id=item.student_id,
-                course_id=body.course_id,
-                date=body.date,
-                period=body.period,
-                status=item.status,
-                reason=reason,
-            )
-            db.add(rec)
-            db.flush()
-            existing_by_sid[item.student_id] = rec
-            inserted += 1
-
-        rec_out = AttendanceSyncRecordOut(
-            attendance_id=rec.attendance_id,
-            student_id=item.student_id,
-            usn=item.usn,
-            name=item.name,
-            period=body.period,
-            status=rec.status,
-        )
-        if item.status == "Absent":
-            absent_records.append(rec_out)
-        else:
-            present_records.append(rec_out)
+    inserted, updated, present_records, absent_records = _apply_attendance_upsert(
+        db,
+        course_id=body.course_id,
+        date=body.date,
+        period=body.period,
+        target_items=target_items,
+        norm_reasons=norm_reasons,
+        audit_reason=audit_reason,
+        user=user,
+    )
 
     db.commit()
 
@@ -773,4 +811,175 @@ def sync_attendance_records(
         total_synced=len(present_records) + len(absent_records),
         present_records=present_records,
         absent_records=absent_records,
+    )
+
+
+def sync_attendance_all_subjects(
+    db: Session,
+    user: User,
+    body: AttendanceAllSubjectsIn,
+) -> AttendanceAllSubjectsOut:
+    """Mark attendance (all students Absent, or Present/Absent lists) across all accessible subjects."""
+    from ..auth import get_course_for_user
+
+    if body.course_ids:
+        target_courses: list[Course] = []
+        seen_cids: set[int] = set()
+        for cid in body.course_ids:
+            if cid in seen_cids:
+                continue
+            seen_cids.add(cid)
+            target_courses.append(get_course_for_user(db, user, cid))
+    else:
+        q = db.query(Course)
+        if user.role == "faculty":
+            q = q.filter(Course.faculty_id == user.user_id)
+        target_courses = q.order_by(Course.course_code.asc()).all()
+
+    rosters_by_cid: dict[int, list[Student]] = {}
+    for c in target_courses:
+        stus = db.query(Student).filter(Student.course_id == c.course_id).order_by(Student.usn.asc()).all()
+        if stus:
+            rosters_by_cid[c.course_id] = stus
+
+    active_courses = [c for c in target_courses if c.course_id in rosters_by_cid]
+    if not active_courses:
+        raise HTTPException(400, "No enrolled students found in target subjects")
+
+    present_tokens = [tok for raw in body.present_usns for tok in _split_tokens(raw)]
+    absent_tokens = [tok for raw in body.absent_usns for tok in _split_tokens(raw)]
+    if not body.mark_all_students_absent and not present_tokens and not absent_tokens:
+        raise HTTPException(400, "Provide USNs or enable mark_all_students_absent")
+
+    # Map resolution student_id -> canonical USN so ambiguous choices carry across all courses
+    res_usn_by_tok: dict[str, str] = {}
+    if body.resolutions:
+        resolved_stus = {
+            s.student_id: s.usn.strip().upper()
+            for s in db.query(Student).filter(Student.student_id.in_(list(body.resolutions.values()))).all()
+        }
+        for tok, sid in body.resolutions.items():
+            if sid in resolved_stus:
+                res_usn_by_tok[tok.strip().upper()] = resolved_stus[sid]
+
+    periods_by_cid: dict[int, list[int]] = {}
+    if body.use_scheduled_periods:
+        weekday = body.date.weekday()
+        cids = [c.course_id for c in active_courses]
+        slots = (
+            db.query(CourseOffering.course_id, TimetableSlot.period_start)
+            .join(TimetableSlot, TimetableSlot.offering_id == CourseOffering.offering_id)
+            .filter(CourseOffering.course_id.in_(cids), TimetableSlot.weekday == weekday)
+            .all()
+        )
+        slot_map: dict[int, set[int]] = {}
+        for cid, p_start in slots:
+            slot_map.setdefault(cid, set()).add(int(p_start))
+        for cid in cids:
+            periods_by_cid[cid] = sorted(slot_map[cid]) if slot_map.get(cid) else [body.period]
+    else:
+        for c in active_courses:
+            periods_by_cid[c.course_id] = [body.period]
+
+    audit_reason = (body.reason or "Marked across all subjects").strip()[:240]
+    total_inserted = 0
+    total_updated = 0
+    total_present = 0
+    total_absent = 0
+    updated_codes: list[str] = []
+
+    for course in active_courses:
+        roster = rosters_by_cid[course.course_id]
+        target_items: list[AttendanceScanMatchedItem] = []
+
+        if body.mark_all_students_absent:
+            for stu in roster:
+                canon_usn = stu.usn.strip().upper()
+                target_items.append(
+                    AttendanceScanMatchedItem(
+                        student_id=stu.student_id,
+                        usn=canon_usn,
+                        name=stu.name,
+                        token=canon_usn,
+                        status="Absent",
+                        source_location="All Subjects Absent",
+                        reason=body.reason,
+                    )
+                )
+        else:
+            usn_to_sid = {s.usn.strip().upper(): s.student_id for s in roster}
+            course_res = {
+                tok: usn_to_sid[canon_u]
+                for tok, canon_u in res_usn_by_tok.items()
+                if canon_u in usn_to_sid
+            }
+            verified = verify_token_lists(
+                course_id=course.course_id,
+                roster=roster,
+                present_tokens=present_tokens,
+                absent_tokens=absent_tokens,
+                resolutions=course_res,
+                status_overrides=body.status_overrides,
+            )
+            if not verified.summary.can_commit:
+                parts: list[str] = []
+                if verified.unmatched:
+                    parts.append("Unknown USN(s): " + ", ".join(u.token for u in verified.unmatched))
+                if verified.duplicates:
+                    parts.append("Duplicate USN(s): " + ", ".join(d.token for d in verified.duplicates))
+                if verified.conflicts:
+                    parts.append("Conflicting Present/Absent USN(s): " + ", ".join(c.token for c in verified.conflicts))
+                if verified.ambiguous:
+                    parts.append("Ambiguous USN(s): " + ", ".join(a.token for a in verified.ambiguous))
+                raise HTTPException(400, f"{course.course_code}: " + ("; ".join(parts) or "Verification failed"))
+
+            target_items = list(verified.present_list + verified.absent_list)
+            listed_sids = {item.student_id for item in target_items}
+            if body.mark_remaining_present:
+                for stu in roster:
+                    if stu.student_id not in listed_sids:
+                        canon_usn = stu.usn.strip().upper()
+                        target_items.append(
+                            AttendanceScanMatchedItem(
+                                student_id=stu.student_id,
+                                usn=canon_usn,
+                                name=stu.name,
+                                token=canon_usn,
+                                status=body.status_overrides.get(canon_usn, "Present"),
+                                source_location="Remaining marked Present",
+                                reason=None,
+                            )
+                        )
+
+        if not target_items:
+            continue
+
+        updated_codes.append(course.course_code)
+        for p in periods_by_cid[course.course_id]:
+            ins, upd, p_recs, a_recs = _apply_attendance_upsert(
+                db,
+                course_id=course.course_id,
+                date=body.date,
+                period=p,
+                target_items=target_items,
+                norm_reasons={},
+                audit_reason=audit_reason,
+                user=user,
+            )
+            total_inserted += ins
+            total_updated += upd
+            total_present += len(p_recs)
+            total_absent += len(a_recs)
+
+    db.commit()
+    return AttendanceAllSubjectsOut(
+        date=body.date.isoformat(),
+        period=body.period,
+        courses_updated=len(updated_codes),
+        course_codes=updated_codes,
+        records_saved=total_present + total_absent,
+        present_saved=total_present,
+        absent_saved=total_absent,
+        inserted=total_inserted,
+        updated=total_updated,
     )

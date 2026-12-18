@@ -18,7 +18,7 @@ const STATUSES = ["Present", "Absent", "Late", "On Duty", "Excused"];
 
 export default function Attendance() {
   const navigate = useNavigate();
-  const { selectedCourseId, selectedOffering, selectedCourse, refreshCourses } = useCourse();
+  const { courses, selectedCourseId, selectedOffering, selectedCourse, refreshCourses } = useCourse();
   const [date, setDate] = useState(() => getLocalISODate());
   const [period, setPeriod] = useState(2);
   const [isLab, setIsLab] = useState(false);
@@ -59,6 +59,14 @@ export default function Attendance() {
   const [scanLoading, setScanLoading] = useState(false);
   const [scanFileName, setScanFileName] = useState("");
   const [markRemainingPresent, setMarkRemainingPresent] = useState(false);
+  const [applyQuickAllSubjects, setApplyQuickAllSubjects] = useState(false);
+  const [syncAllSubjectsEnroll, setSyncAllSubjectsEnroll] = useState(true);
+  const [syncingCohort, setSyncingCohort] = useState(false);
+  const [allSubjPanelOpen, setAllSubjPanelOpen] = useState(false);
+  const [allSubjScope, setAllSubjScope] = useState("all_students"); // all_students | roll_absent
+  const [allSubjUseScheduled, setAllSubjUseScheduled] = useState(false);
+  const [allSubjReason, setAllSubjReason] = useState("");
+  const [savingAllSubjects, setSavingAllSubjects] = useState(false);
 
   const bulkFileInputRef = useRef(null);
   const quickFileInputRef = useRef(null);
@@ -522,6 +530,66 @@ export default function Attendance() {
     }
   };
 
+  const handleSyncCohortFromDsa = async () => {
+    if (syncingCohort) return;
+    setSyncingCohort(true);
+    try {
+      const res = await api("/courses/sync-from-anchor", { method: "POST" });
+      setToast({
+        msg:
+          res.added > 0
+            ? `Synced ${res.added} student record(s) from 1BAI305 (DSA) across ${res.courses_updated} subject(s).`
+            : `All accessible subjects already include all ${res.anchor_count} student(s) from 1BAI305 (DSA).`,
+        type: "success",
+      });
+      await refreshCourses();
+      loadAll();
+    } catch (err) {
+      setToast({ msg: err.message || "Failed to sync DSA cohort.", type: "error" });
+    } finally {
+      setSyncingCohort(false);
+    }
+  };
+
+  const handleMarkAllSubjectsAbsent = async (e) => {
+    e?.preventDefault?.();
+    if (savingAllSubjects) return;
+    const rollAbsentUsns = students
+      .filter((s) => (rollDraft[s.student_id]?.status || "Present") === "Absent")
+      .map((s) => s.usn);
+    if (allSubjScope === "roll_absent" && rollAbsentUsns.length === 0) {
+      return setToast({
+        msg: "Mark at least one student Absent in the roll call table first, or choose 'All Enrolled Students'.",
+        type: "error",
+      });
+    }
+    setSavingAllSubjects(true);
+    try {
+      const res = await api("/attendance/all-subjects", {
+        method: "POST",
+        body: {
+          date,
+          period: Number(period),
+          mark_all_students_absent: allSubjScope === "all_students",
+          absent_usns: allSubjScope === "roll_absent" ? rollAbsentUsns : [],
+          use_scheduled_periods: allSubjUseScheduled,
+          reason: allSubjReason.trim() || undefined,
+        },
+      });
+      setToast({
+        msg: `Marked ${res.absent_saved} Absent record(s) across ${res.courses_updated} subject(s): ${res.course_codes.join(", ")}.`,
+        type: "success",
+      });
+      setAllSubjPanelOpen(false);
+      setAllSubjReason("");
+      loadAll();
+    } catch (err) {
+      setToast({ msg: err.message || "Failed to mark all subjects absent.", type: "error" });
+    } finally {
+      setSavingAllSubjects(false);
+    }
+  };
+
   const handleQuickEnroll = async (e) => {
     e.preventDefault();
     if (!selectedCourseId) {
@@ -532,10 +600,15 @@ export default function Attendance() {
     try {
       const res = await api(`/courses/${selectedCourseId}/students`, {
         method: "POST",
-        body: { usn: newUsn, name: newName, email: newEmail || undefined },
+        body: {
+          usn: newUsn,
+          name: newName,
+          email: newEmail || undefined,
+          sync_all_subjects: syncAllSubjectsEnroll,
+        },
       });
       setToast({
-        msg: `Enrolled ${res.usn}. Portal login: ${res.login_email} (temporary credential provisioned).`,
+        msg: `Enrolled ${res.usn} across ${res.synced_courses || 1} subject(s). Portal login: ${res.login_email}.`,
         type: "success",
       });
       setNewUsn("");
@@ -669,23 +742,42 @@ export default function Attendance() {
     setQuickSaving(true);
     setScanError("");
     try {
-      const res = await api("/attendance/sync", {
-        method: "POST",
-        body: {
-          course_id: selectedCourseId,
-          date,
-          period: Number(period),
-          present_usns: presentTokens,
-          absent_usns: absentTokens,
-          mark_remaining_present: markRemainingPresent,
-          resolutions: validResolutions,
-          status_overrides: statusOverrides,
-        },
-      });
-      setToast({
-        msg: `Uploaded ${res.present_saved} Present and ${res.absent_saved} Absent (${res.total_synced} synced for ${res.date} P${res.period}).`,
-        type: "success",
-      });
+      if (applyQuickAllSubjects) {
+        const res = await api("/attendance/all-subjects", {
+          method: "POST",
+          body: {
+            date,
+            period: Number(period),
+            present_usns: presentTokens,
+            absent_usns: absentTokens,
+            mark_remaining_present: markRemainingPresent,
+            resolutions: validResolutions,
+            status_overrides: statusOverrides,
+          },
+        });
+        setToast({
+          msg: `Synced ${res.present_saved} Present & ${res.absent_saved} Absent across ${res.courses_updated} subject(s) (${res.date}).`,
+          type: "success",
+        });
+      } else {
+        const res = await api("/attendance/sync", {
+          method: "POST",
+          body: {
+            course_id: selectedCourseId,
+            date,
+            period: Number(period),
+            present_usns: presentTokens,
+            absent_usns: absentTokens,
+            mark_remaining_present: markRemainingPresent,
+            resolutions: validResolutions,
+            status_overrides: statusOverrides,
+          },
+        });
+        setToast({
+          msg: `Uploaded ${res.present_saved} Present and ${res.absent_saved} Absent (${res.total_synced} synced for ${res.date} P${res.period}).`,
+          type: "success",
+        });
+      }
       setQuickPresentText("");
       setQuickAbsentText("");
       setQuickCheck(null);
@@ -872,6 +964,14 @@ export default function Attendance() {
                 </button>
                 <button
                   type="button"
+                  data-testid="mark-all-subjects-absent-toggle"
+                  onClick={() => setAllSubjPanelOpen((v) => !v)}
+                  className="btn-outline !min-h-[36px] !py-1 !px-3 !text-xs text-[var(--pink-err-ink)] border-[var(--pink-err-ink)]/30 hover:bg-[var(--pink-err-bg)]"
+                >
+                  All Subjects Absent
+                </button>
+                <button
+                  type="button"
                   disabled={savingRollCall}
                   onClick={handleSaveRollCall}
                   className="btn-primary !min-h-[36px] !py-1 !px-4 !text-xs"
@@ -881,6 +981,70 @@ export default function Attendance() {
                 </button>
               </div>
             </div>
+
+            {allSubjPanelOpen && (
+              <form
+                onSubmit={handleMarkAllSubjectsAbsent}
+                data-testid="all-subjects-absent-panel"
+                className="p-4 border-b border-[var(--border)] bg-[var(--pink-err-bg)]/50 space-y-3 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-[var(--ink)]">
+                      Mark Absent Across All Accessible Subjects ({courses.length || 1} course(s)) on {date}
+                    </div>
+                    <div className="text-[11px] text-[var(--muted)]">
+                      Updates attendance across all subjects you instruct or administer without switching courses.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAllSubjPanelOpen(false)}
+                    className="btn-outline !min-h-[30px] !py-1 !px-2.5 !text-xs"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    aria-label="All subjects absent scope"
+                    value={allSubjScope}
+                    onChange={(e) => setAllSubjScope(e.target.value)}
+                    className="field-select !min-h-[36px] !py-1 !text-xs"
+                  >
+                    <option value="all_students">All Enrolled Students Absent</option>
+                    <option value="roll_absent">Only Roll-Call Absent Students</option>
+                  </select>
+                  <input
+                    value={allSubjReason}
+                    onChange={(e) => setAllSubjReason(e.target.value)}
+                    placeholder="Reason (optional, e.g. Full-day absent)"
+                    className="field-input !min-h-[36px] !py-1 !text-xs sm:col-span-2"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-[11px] text-[var(--ink-body)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={allSubjUseScheduled}
+                      onChange={(e) => setAllSubjUseScheduled(e.target.checked)}
+                      className="rounded accent-[var(--accent)]"
+                    />
+                    <span>Apply to each subject&apos;s scheduled timetable period(s) on {date}</span>
+                  </label>
+                  <button
+                    type="submit"
+                    data-testid="confirm-all-subjects-absent"
+                    disabled={savingAllSubjects}
+                    className="btn-primary !min-h-[34px] !py-1 !px-4 !text-xs"
+                  >
+                    {savingAllSubjects ? "Updating All Subjects..." : "Confirm Mark All Subjects Absent"}
+                  </button>
+                </div>
+              </form>
+            )}
 
             {addOpen && (
               <form
@@ -935,6 +1099,15 @@ export default function Attendance() {
                     </button>
                   </div>
                 </div>
+                <label className="inline-flex items-center gap-2 text-[11px] text-[var(--ink-body)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={syncAllSubjectsEnroll}
+                    onChange={(e) => setSyncAllSubjectsEnroll(e.target.checked)}
+                    className="rounded accent-[var(--accent)]"
+                  />
+                  <span>Pre-enroll in all BITM subjects</span>
+                </label>
               </form>
             )}
 
@@ -1005,6 +1178,15 @@ export default function Attendance() {
                           <div className="flex flex-wrap justify-center gap-2">
                             <button
                               type="button"
+                              disabled={syncingCohort}
+                              onClick={handleSyncCohortFromDsa}
+                              className="btn-primary !min-h-[34px] !py-1 !px-3.5 !text-xs"
+                            >
+                              <IconPlus className="w-3.5 h-3.5" />
+                              <span>{syncingCohort ? "Syncing..." : "Sync DSA (1BAI305) Students"}</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setAddOpen(true)}
                               className="btn-outline !min-h-[34px] !py-1 !px-3.5 !text-xs"
                             >
@@ -1015,7 +1197,7 @@ export default function Attendance() {
                               type="button"
                               disabled={loadingDemo}
                               onClick={handleLoadDemoStudents}
-                              className="btn-primary !min-h-[34px] !py-1 !px-3.5 !text-xs"
+                              className="btn-outline !min-h-[34px] !py-1 !px-3.5 !text-xs"
                             >
                               <IconPlus className="w-3.5 h-3.5" />
                               <span>{loadingDemo ? "Loading..." : "Load Demo List (15)"}</span>
@@ -1361,6 +1543,21 @@ export default function Attendance() {
               />
               <span>Mark all remaining unlisted students Present when uploading</span>
             </label>
+
+            {courses.length > 1 && (
+              <label className="flex items-center gap-2 text-[11px] text-[var(--ink-body)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  data-testid="quick-all-subjects-checkbox"
+                  checked={applyQuickAllSubjects}
+                  onChange={(e) => setApplyQuickAllSubjects(e.target.checked)}
+                  className="rounded accent-[var(--accent)]"
+                />
+                <span>
+                  Apply Present &amp; Absent across all {courses.length} accessible subjects on {date}
+                </span>
+              </label>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button

@@ -304,6 +304,75 @@ def resolve_seed_password(env_name: str, dev_default: str) -> str:
     return secrets.token_urlsafe(16)
 
 
+def sync_bitm_students_from_anchor(
+    db: Session,
+    courses_by_code: dict[str, Course] | None = None,
+    allowed_course_ids: set[int] | None = None,
+) -> dict[str, int]:
+    """Copy every student enrolled in 1BAI305 (DSA) into all other BITM subjects idempotently."""
+    if courses_by_code is None:
+        bitm_codes = [s["course_code"] for s in BITM_SUBJECTS]
+        courses_by_code = {
+            c.course_code: c
+            for c in db.query(Course).filter(Course.course_code.in_(bitm_codes)).all()
+        }
+
+    anchor = courses_by_code.get(ANCHOR_COURSE_CODE)
+    if anchor is None:
+        return {"added": 0, "anchor_count": 0, "courses_updated": 0}
+
+    anchor_students = (
+        db.query(Student)
+        .filter(Student.course_id == anchor.course_id)
+        .order_by(Student.usn.asc(), Student.student_id.asc())
+        .all()
+    )
+    if not anchor_students:
+        return {"added": 0, "anchor_count": 0, "courses_updated": 0}
+
+    targets = [
+        c
+        for code, c in courses_by_code.items()
+        if code != ANCHOR_COURSE_CODE
+        and (allowed_course_ids is None or c.course_id in allowed_course_ids)
+    ]
+    if not targets:
+        return {"added": 0, "anchor_count": len(anchor_students), "courses_updated": 0}
+
+    target_cids = [c.course_id for c in targets]
+    existing_by_cid: dict[int, set[str]] = {cid: set() for cid in target_cids}
+    for cid, usn in db.query(Student.course_id, Student.usn).filter(Student.course_id.in_(target_cids)).all():
+        existing_by_cid.setdefault(cid, set()).add(usn.strip().upper())
+
+    added = 0
+    touched_courses: set[int] = set()
+    for course in targets:
+        seen_usns = existing_by_cid[course.course_id]
+        for src in anchor_students:
+            clean_usn = src.usn.strip().upper()
+            if clean_usn in seen_usns:
+                continue
+            db.add(
+                Student(
+                    usn=clean_usn,
+                    name=src.name,
+                    email=src.email,
+                    course_id=course.course_id,
+                )
+            )
+            seen_usns.add(clean_usn)
+            added += 1
+            touched_courses.add(course.course_id)
+
+    if added:
+        db.flush()
+    return {
+        "added": added,
+        "anchor_count": len(anchor_students),
+        "courses_updated": len(touched_courses),
+    }
+
+
 def _merge_duplicate_attendance(
     db: Session,
     rows: list[Attendance],
@@ -767,6 +836,9 @@ def ensure_bitm_curriculum(db: Session) -> dict[str, Course]:
             ))
     db.flush()
 
+    # Pre-enroll every student from 1BAI305 (DSA) into all 12 BITM courses
+    sync_bitm_students_from_anchor(db, courses_by_code)
+
     # Retire or remove legacy faculty accounts (meera@college.edu, ravi@college.edu)
     for leg_email in LEGACY_FACULTY_EMAILS:
         leg_user = db.query(User).filter(func.lower(User.email) == leg_email).first()
@@ -872,6 +944,7 @@ def seed_if_empty(db: Session) -> None:
             digest_mode="eod_digest",
             allow_marks=False,
         ))
+    sync_bitm_students_from_anchor(db, courses_by_code)
     db.commit()
 
 

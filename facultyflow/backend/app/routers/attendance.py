@@ -19,6 +19,8 @@ from ..auth import get_course_for_user, require_role
 from ..database import get_db
 from ..models import Attendance, AttendanceAuditLog, Student, User
 from ..schemas import (
+    AttendanceAllSubjectsIn,
+    AttendanceAllSubjectsOut,
     AttendanceEditIn,
     AttendanceIn,
     AttendanceScanOut,
@@ -157,6 +159,15 @@ def sync_attendance(
 ) -> AttendanceSyncOut:
     get_course_for_user(db, user, body.course_id)
     return attendance_scan.sync_attendance_records(db=db, user=user, body=body)
+
+
+@router.post("/attendance/all-subjects", response_model=AttendanceAllSubjectsOut)
+def sync_attendance_all_subjects(
+    body: AttendanceAllSubjectsIn,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_role(*STAFF))],
+) -> AttendanceAllSubjectsOut:
+    return attendance_scan.sync_attendance_all_subjects(db=db, user=user, body=body)
 
 
 @router.get("/courses/{course_id}/attendance")

@@ -273,7 +273,13 @@ def test_idempotent_migration_preserves_students_and_retires_legacy(tmp_path: Pa
         # Preserved students & credentials
         preserved_users = {u.email for u in db.query(User).filter(User.role == "student").all()}
         assert {"asha@college.edu", "1xx23cs102@student.college.edu"} <= preserved_users
-        assert db.query(Student).filter(Student.usn.in_(["1XX23CS001", "1XX23CS102"])).count() == 2
+        anchor_after = db.query(Course).filter(Course.course_code == ANCHOR_COURSE_CODE).first()
+        assert anchor_after is not None
+        assert db.query(Student).filter(
+            Student.course_id == anchor_after.course_id,
+            Student.usn.in_(["1XX23CS001", "1XX23CS102"]),
+        ).count() == 2
+        assert db.query(Student).filter(Student.usn.in_(["1XX23CS001", "1XX23CS102"])).count() == 24
         assert db.query(StudentCredential).filter(StudentCredential.usn == "1XX23CS001").count() == 1
 
         # Referenced meera deactivated; unreferenced ravi deleted
@@ -352,10 +358,13 @@ def test_migration_autoflush_false_deduplicates_cs301_cs302_marks_and_attendance
 
         anchor = db.query(Course).filter(Course.course_code == ANCHOR_COURSE_CODE).first()
         assert anchor is not None
-        surviving = db.query(Student).filter(Student.usn == "1XX23CS001").all()
-        assert len(surviving) == 1
-        sid = surviving[0].student_id
-        assert surviving[0].course_id == anchor.course_id
+        surviving_in_anchor = db.query(Student).filter(
+            Student.course_id == anchor.course_id,
+            Student.usn == "1XX23CS001",
+        ).all()
+        assert len(surviving_in_anchor) == 1
+        sid = surviving_in_anchor[0].student_id
+        assert db.query(Student).filter(Student.usn == "1XX23CS001").count() == 12
 
         atts = db.query(Attendance).filter(Attendance.student_id == sid, Attendance.course_id == anchor.course_id).all()
         assert len(atts) == 1
@@ -562,3 +571,86 @@ def test_csv_pdf_escaping_excused_parity_safe_delete_and_untouched_forgot_passwo
     res = client.post(f"/api/auth/password-requests/{pending['request_id']}/resolve", headers=hod_hdr, json={"new_password": "student123"})
     assert res.status_code == 200 and res.json() == {"resolved": True, "status": "Resolved"}
     assert client.post("/api/auth/login", json={"email": "3br25ai001@student.college.edu", "password": "student123"}).status_code == 200
+
+
+def test_dsa_cohort_sync_across_all_subjects_and_mark_all_subjects_absent(bitm_env):
+    client, engine = bitm_env
+    hod_hdr = _login(client, "hod@college.edu", ADMIN_PW)
+    likitha_hdr = _login(client, "likitha@bitm.edu", FACULTY_PW)
+
+    with Session(engine) as db:
+        bitm_courses = db.query(Course).filter(Course.course_code.in_([s["course_code"] for s in BITM_SUBJECTS])).all()
+        assert len(bitm_courses) == 12
+        anchor = next(c for c in bitm_courses if c.course_code == ANCHOR_COURSE_CODE)
+        other_course = next(c for c in bitm_courses if c.course_code == "1BAI302")
+        maths_course = next(c for c in bitm_courses if c.course_code == "1BMDA301")
+        anchor_cid = anchor.course_id
+        other_cid = other_course.course_id
+        maths_cid = maths_course.course_id
+
+        # 1. All 12 BITM courses are pre-enrolled from 1BAI305 (DSA)
+        for c in bitm_courses:
+            assert db.query(Student).filter(Student.course_id == c.course_id).count() == 15
+
+    # 2. Enrolling a student in 1BAI305 without sync_all_subjects, then syncing from DSA
+    r_add = client.post(f"/api/courses/{anchor_cid}/students", headers=hod_hdr, json={
+        "usn": "3BR25AI066", "name": "Cohort Student 66", "sync_all_subjects": False,
+    })
+    assert r_add.status_code == 201 and r_add.json()["synced_courses"] == 1
+    r_sync = client.post("/api/courses/sync-from-anchor", headers=hod_hdr)
+    assert r_sync.status_code == 200
+    assert r_sync.json()["added"] == 11 and r_sync.json()["courses_updated"] == 11
+    # Idempotent repeat
+    r_sync2 = client.post("/api/courses/sync-from-anchor", headers=hod_hdr)
+    assert r_sync2.status_code == 200 and r_sync2.json()["added"] == 0
+
+    # 3. Direct enroll with sync_all_subjects=True propagates immediately across all 12 courses
+    r_add_all = client.post(f"/api/courses/{anchor_cid}/students", headers=hod_hdr, json={
+        "usn": "3BR25AI075", "name": "Cohort Student 75", "sync_all_subjects": True,
+    })
+    assert r_add_all.status_code == 201 and r_add_all.json()["synced_courses"] == 12
+    assert len(client.get(f"/api/courses/{other_cid}/students", headers=hod_hdr).json()) == 17
+
+    # 4. Mark all enrolled students Absent across ALL 12 subjects on 2026-09-07
+    all_abs = client.post("/api/attendance/all-subjects", headers=hod_hdr, json={
+        "date": "2026-09-07",
+        "period": 2,
+        "mark_all_students_absent": True,
+        "reason": "Department seminar absence",
+    })
+    assert all_abs.status_code == 200, all_abs.text
+    abs_json = all_abs.json()
+    assert abs_json["courses_updated"] == 12
+    assert abs_json["absent_saved"] == 12 * 17
+    assert abs_json["present_saved"] == 0
+
+    other_recs = client.get(f"/api/attendance/records?course_id={other_cid}&date=2026-09-07&period=2", headers=hod_hdr).json()
+    assert len(other_recs) == 17 and all(r["status"] == "Absent" for r in other_recs)
+
+    # 5. Update specific Absent/Present USNs with remaining Present across all 12 subjects + verify audit trail
+    upd_all = client.post("/api/attendance/all-subjects", headers=hod_hdr, json={
+        "date": "2026-09-07",
+        "period": 2,
+        "absent_usns": ["066", "3BR25AI075"],
+        "present_usns": ["001"],
+        "mark_remaining_present": True,
+    })
+    assert upd_all.status_code == 200, upd_all.text
+    assert upd_all.json()["absent_saved"] == 12 * 2
+    assert upd_all.json()["present_saved"] == 12 * 15
+    assert len(client.get(f"/api/attendance/audit-logs?course_id={other_cid}", headers=hod_hdr).json()) == 15
+
+    # 6. Faculty ownership check & scheduled-periods mode
+    assert client.post("/api/attendance/all-subjects", headers=likitha_hdr, json={
+        "date": "2026-09-07", "period": 3, "mark_all_students_absent": True, "course_ids": [other_cid],
+    }).status_code == 403
+
+    fac_only = client.post("/api/attendance/all-subjects", headers=likitha_hdr, json={
+        "date": "2026-09-07", "period": 1, "mark_all_students_absent": True, "use_scheduled_periods": True,
+    })
+    assert fac_only.status_code == 200
+    assert fac_only.json()["course_codes"] == ["1BMDA301"]
+    assert client.post(f"/api/courses/{maths_cid}/attendance/lock?date=2026-09-07", headers=hod_hdr).status_code == 200
+    assert client.post("/api/attendance/all-subjects", headers=likitha_hdr, json={
+        "date": "2026-09-07", "period": 1, "present_usns": ["001"], "use_scheduled_periods": True,
+    }).status_code == 400
