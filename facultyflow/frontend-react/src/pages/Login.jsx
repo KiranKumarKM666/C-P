@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, setAuth } from "../api";
 import Footer from "../components/Footer";
@@ -53,6 +53,10 @@ export default function Login() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const signInPwRef = useRef(null);
+
+  useEffect(() => {
+    document.title = "Sign In — BITM AI & ML";
+  }, []);
 
   const resetSecondaryFields = () => {
     setToken("");
@@ -219,7 +223,7 @@ export default function Login() {
             FacultyFlow
           </span>
           <span className="pill pill-neutral font-mono hidden sm:inline-flex">
-            v2.0 Early-Warning Ops
+            BITM · Dept. of AI &amp; ML · Sem III B
           </span>
         </div>
 
@@ -277,19 +281,22 @@ export default function Login() {
             />
 
             <div className="relative z-10 space-y-4">
-              <h1 className="text-3xl sm:text-[40px] font-semibold tracking-tight text-[var(--ink)] leading-[1.1] text-balance">
-                Academic clarity without noise.
+              <div className="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--accent)]">
+                Ballari Institute of Technology &amp; Management
+              </div>
+              <h1 className="text-3xl sm:text-[38px] font-semibold tracking-tight text-[var(--ink)] leading-[1.1] text-balance">
+                Department of AI &amp; ML Academic Portal
               </h1>
 
               <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
-                {["Capture", "Verify", "Commit", "Care"].map((step, idx, arr) => (
+                {["Timetable", "Attendance", "CIE Marks", "Student Credentials"].map((step, idx, arr) => (
                   <span key={step} className="inline-flex items-center gap-1.5">
                     <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-semibold">
                       {step}
                     </span>
                     {idx < arr.length - 1 && (
                       <span className="text-[var(--muted)]" aria-hidden="true">
-                        →
+                        ·
                       </span>
                     )}
                   </span>
@@ -297,21 +304,24 @@ export default function Login() {
               </div>
 
               <p className="text-sm sm:text-[15px] text-[var(--ink-body)] max-w-xl leading-relaxed text-pretty">
-                Reconcile period attendance against verified rosters, resolve ambiguous USNs before commit, compute explainable recovery math, and keep parents &amp; students informed with human approval.
+                Unified faculty and student portal for Semester III B attendance tracking, CIE performance analytics, batch schedules, and verified student document records.
               </p>
 
-              {/* Clean verification audit flow preview */}
-              <div className="claude-terminal p-3.5 text-xs leading-relaxed">
-                <div className="text-[#98989D] mb-1.5">$ facultyflow import --session 1BAI305-P3 --verify</div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
-                  <span className="inline-flex items-center gap-1 text-[#4CD964]">
+              {/* Official Term & Academic Policy Strip */}
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-soft)] p-3.5 text-xs space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-[var(--ink)]">
+                  <span>2026–2027 Odd Semester · Room LH-3 APG-BLOCK 2nd Floor</span>
+                  <span className="font-mono text-[11px] text-[var(--muted)]">W.E.F. 07.09.2026</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[var(--muted)] tabular-nums">
+                  <span className="inline-flex items-center gap-1 text-[var(--mint-ink)] font-medium">
                     <IconCheck className="w-3.5 h-3.5" />
-                    <span>11 matched</span>
+                    <span>Min Attendance 75%</span>
                   </span>
-                  <span className="text-[#98989D]">•</span>
-                  <span className="text-[#FFB340]">1 ambiguous resolved (066 → 3BR25AI066)</span>
-                  <span className="text-[#98989D]">•</span>
-                  <span className="text-[#409CFF]">Audit trail locked</span>
+                  <span aria-hidden="true">•</span>
+                  <span>CIE Qualifying 40%</span>
+                  <span aria-hidden="true">•</span>
+                  <span>Batches B1 / B2 / B3</span>
                 </div>
               </div>
             </div>
@@ -495,7 +505,7 @@ export default function Login() {
               </label>
 
               <button type="submit" disabled={loading} className="btn-primary w-full min-h-[44px]">
-                {loading ? "Signing in..." : "Continue to Workspace"}
+                {loading ? "Signing in..." : "Sign In to Campus Portal"}
               </button>
             </form>
           )}

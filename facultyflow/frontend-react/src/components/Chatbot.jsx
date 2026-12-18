@@ -138,7 +138,7 @@ export default function Chatbot() {
       : ["Students below 75% attendance", "Which students are at risk?", "Draft parent update for 3BR25AI066"];
 
   return (
-    <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40">
+    <div className="no-print fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40">
       {!open ? (
         <button
           type="button"
@@ -164,7 +164,7 @@ export default function Chatbot() {
                   Academic Assistant
                 </div>
                 <div className="text-[11px] font-mono text-[var(--muted)] truncate">
-                  role={user.role} · draft-only
+                  Role: {user.role} · Campus Assistant
                 </div>
               </div>
             </div>

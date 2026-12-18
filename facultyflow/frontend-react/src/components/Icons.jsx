@@ -357,3 +357,13 @@ export function IconKey(props) {
     </SvgBase>
   );
 }
+
+export function IconPrinter(props) {
+  return (
+    <SvgBase {...props}>
+      <path d="M6.5 9V4.5h11V9" />
+      <rect x="4" y="9" width="16" height="7" rx="2" />
+      <path d="M7.5 13.5h9v6h-9z" />
+    </SvgBase>
+  );
+}

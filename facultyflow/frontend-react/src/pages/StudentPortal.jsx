@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BarElement, CategoryScale, Chart as ChartJS, LinearScale, Tooltip } from "chart.js";
 import { Bar } from "react-chartjs-2";
-import { api, downloadBlob } from "../api";
+import { api, downloadBlob, getUser } from "../api";
 import { IconAlertTriangle, IconChartBar, IconCheckCircle, IconChevronRight, IconDownload, IconFileText, IconShield, IconUpload } from "../components/Icons";
 import { CardSkeleton } from "../components/Skeleton";
 import TimetableView from "../components/TimetableView";
@@ -134,17 +134,51 @@ export default function StudentPortal() {
           })(),
         }));
 
+  const currentUser = getUser();
+  const avgAttendance =
+    displayCourses.length > 0
+      ? Number(
+          (
+            displayCourses.reduce((acc, c) => acc + Number(c.attendance_pct ?? 0), 0) /
+            displayCourses.length
+          ).toFixed(1)
+        )
+      : null;
+
   return (
     <div className="space-y-6 animate-reveal min-w-0">
       <Toast message={toast.msg} type={toast.type} onClear={() => setToast({ msg: "", type: "success" })} />
 
-      <div>
-        <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.025em] leading-[1.15] text-[var(--ink)]">
-          My Courses, Recovery Math &amp; Support
-        </h1>
-        <p className="text-xs text-[var(--muted)] mt-1">
-          Read-only verified standing under active institutional rules.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--accent)] mb-1">
+            BITM · Dept. of AI &amp; ML · Sem III B (AY 2026–27 Odd)
+          </div>
+          <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.025em] leading-[1.15] text-[var(--ink)]">
+            Student Academic Portal
+          </h1>
+          <p className="text-xs text-[var(--muted)] mt-1">
+            Verified attendance standing, recovery calculator, CIE marks, and department notices.
+          </p>
+        </div>
+
+        {(currentUser || avgAttendance !== null) && (
+          <div className="editorial-card px-4 py-3 flex flex-wrap items-center gap-3 text-xs shrink-0">
+            <div className="min-w-0">
+              <div className="font-semibold text-[var(--ink)] truncate">
+                {currentUser?.name || "Student"}
+              </div>
+              <div className="font-mono text-[11px] text-[var(--muted)] truncate">
+                {legacyData?.student?.usn || currentUser?.email || "Sem III B"}
+              </div>
+            </div>
+            {avgAttendance !== null && (
+              <span className={`pill tabular-nums ${avgAttendance >= 75 ? "pill-green" : "pill-red"}`}>
+                {avgAttendance}% Avg · {avgAttendance >= 75 ? "Exam Eligible" : "Shortage Risk"}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {loadError && (

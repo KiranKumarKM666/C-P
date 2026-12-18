@@ -86,8 +86,8 @@ export default function Navbar() {
         { to: "/reports", label: "Reports", Icon: IconFileText },
         ...(isCredentialAuthorized(user)
           ? [
-              { to: "/credentials", label: "Student Credentials", Icon: IconFolderLock },
-              { to: "/document-registry", label: "Document Registry", Icon: IconDatabase },
+              { to: "/credentials", label: "Credentials", Icon: IconFolderLock },
+              { to: "/document-registry", label: "Registry", Icon: IconDatabase },
             ]
           : []),
         ...(isAdmin ? [{ to: "/admin", label: "Admin", Icon: IconShield }] : []),
@@ -202,7 +202,7 @@ export default function Navbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg-material)] backdrop-blur-xl supports-[backdrop-filter]:bg-[var(--bg-material)]">
+      <header className="no-print sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg-material)] backdrop-blur-xl supports-[backdrop-filter]:bg-[var(--bg-material)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-4 min-w-0">
           {/* Row 1: Brand + Course Picker + Theme Switcher + Profile + Sign out */}
           <div className="py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
@@ -210,9 +210,14 @@ export default function Navbar() {
               <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[var(--ink)] text-[var(--ink-inverse)] flex items-center justify-center shadow-sm shrink-0">
                 <IconGraduationCap className="w-4 h-4" />
               </span>
-              <span className="font-semibold text-[15px] sm:text-[16px] tracking-tight text-[var(--ink)] whitespace-nowrap">
-                FacultyFlow
-              </span>
+              <div className="min-w-0">
+                <div className="font-semibold text-[15px] sm:text-[16px] tracking-tight text-[var(--ink)] leading-tight whitespace-nowrap">
+                  FacultyFlow
+                </div>
+                <div className="hidden sm:block text-[10.5px] font-medium text-[var(--muted)] leading-none mt-0.5 whitespace-nowrap">
+                  BITM · Dept. of AI &amp; ML · Sem III B
+                </div>
+              </div>
             </div>
 
             {isStaff && courses.length > 0 && (

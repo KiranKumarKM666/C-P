@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, getLocalISODate } from "../api";
-import { IconAlertTriangle, IconArrowUpDown, IconCalendar, IconClock, IconRefresh } from "./Icons";
+import { IconAlertTriangle, IconArrowUpDown, IconCalendar, IconClock, IconPrinter, IconRefresh } from "./Icons";
 import { CardSkeleton } from "./Skeleton";
 
 const DAY_META = [
@@ -498,7 +498,7 @@ export default function TimetableView({
         </div>
 
         {/* View Toggle & Batch Filter */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="no-print flex flex-wrap items-center gap-2 shrink-0">
           <div
             role="tablist"
             aria-label="Timetable display mode"
@@ -552,6 +552,16 @@ export default function TimetableView({
               );
             })}
           </div>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="btn-outline !min-h-[34px] !py-1 !px-3 !text-xs"
+            title="Print official BITM timetable sheet"
+          >
+            <IconPrinter className="w-3.5 h-3.5" />
+            <span>Print Sheet</span>
+          </button>
         </div>
       </div>
 
@@ -847,6 +857,14 @@ export default function TimetableView({
           </div>
         </div>
       )}
+
+      {/* Official College Print Signatory Strip (Print Only) */}
+      <div className="hidden print:grid grid-cols-4 gap-6 pt-8 mt-6 border-t border-gray-300 text-center text-[11px] font-semibold uppercase tracking-wide text-gray-800">
+        <div className="pt-6 border-t border-gray-400">Time Table Incharge</div>
+        <div className="pt-6 border-t border-gray-400">HOD (AI &amp; ML)</div>
+        <div className="pt-6 border-t border-gray-400">Principal</div>
+        <div className="pt-6 border-t border-gray-400">Director</div>
+      </div>
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import { Component, Suspense, lazy, useEffect, useState } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, clearAuth, getToken, getUser, setAuth } from "./api";
 import Chatbot from "./components/Chatbot";
 import Footer from "./components/Footer";
@@ -62,10 +62,31 @@ class ErrorBoundary extends Component {
   }
 }
 
+const ROUTE_TITLES = {
+  "/dashboard": "Dashboard — BITM AI & ML",
+  "/students": "Student Roster — BITM AI & ML",
+  "/attendance": "Attendance Register — BITM AI & ML",
+  "/marks": "CIE Marks — BITM AI & ML",
+  "/academics": "CIE & Advisories — BITM AI & ML",
+  "/deficits": "Needs Attention — BITM AI & ML",
+  "/reports": "Academic Reports — BITM AI & ML",
+  "/admin": "Department Governance — BITM AI & ML",
+  "/governance": "Department Governance — BITM AI & ML",
+  "/complaints": "Grievance Desk — BITM AI & ML",
+  "/credentials": "Student Credentials — BITM AI & ML",
+  "/document-registry": "Document Registry — BITM AI & ML",
+  "/student": "Student Portal — BITM AI & ML",
+};
+
 function ProtectedLayout({ children, staffOnly = false, allowedRoles = null }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const token = getToken();
   const [verifiedUser, setVerifiedUser] = useState(() => getUser());
+
+  useEffect(() => {
+    document.title = ROUTE_TITLES[location.pathname] || "BITM AI & ML · Academic Portal";
+  }, [location.pathname]);
 
   useEffect(() => {
     const syncUser = () => {

@@ -139,7 +139,7 @@ export default function Dashboard() {
 
   const kpiTiles = [
     {
-      label: "Total Roster",
+      label: "Enrolled Students",
       val: loading && !dash ? "…" : k.total_students,
       sub: `${k.safe} safe (≥85%)`,
       badge: "pill-green",
@@ -157,13 +157,13 @@ export default function Dashboard() {
     {
       label: "Avg CIE Score",
       val: loading && !dash ? "…" : `${k.avg_cie}%`,
-      sub: "Normalized",
+      sub: "Term Aggregate",
       badge: "pill-neutral",
       Icon: IconChartBar,
       to: "/academics",
     },
     {
-      label: "Open Reviews",
+      label: "Pending Approvals",
       val: loading && !hodDash ? "…" : (hodDash?.pending_correction_requests || 0) + (hodDash?.pending_advisories || 0),
       sub: `${hodDash?.open_interventions || 0} interventions`,
       badge: "pill-lilac",
@@ -179,10 +179,14 @@ export default function Dashboard() {
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
+          <div className="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--accent)] mb-1">
+            BITM · Dept. of AI &amp; ML · Sem III B (AY 2026–27 Odd)
+          </div>
           <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-[var(--ink)] leading-tight">
             {selectedCourse ? `${selectedCourse.course_code} — ${selectedCourse.course_name}` : "Course Overview"}
           </h1>
           <p className="text-xs sm:text-[13px] text-[var(--muted)] mt-1 tabular-nums">
+            {selectedCourse?.faculty_label ? `${selectedCourse.faculty_label} • ` : ""}
             {k.total_students} enrolled • Avg attendance {k.avg_attendance}% • Avg CIE {k.avg_cie}%
           </p>
         </div>
