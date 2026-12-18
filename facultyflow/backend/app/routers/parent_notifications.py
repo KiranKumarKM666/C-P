@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from ..auth import get_course_for_user, require_role
 from ..database import get_db
 from ..models import Attendance, ClassSession, CourseOffering, GuardianLink, Intervention, Student, User
+from ..services import teacher_whatsapp
 from ..services.parent_notifications import (
     LIVE_CONSENT_PREFIX, PHONE, AttendanceAlertState, ParentDelivery, ParentRequestReceipt,
     absence_params, digest, eligible, enabled,
@@ -333,25 +334,35 @@ def verify_meta(request: Request):
 
 
 @router.post("/meta")
-async def meta_status(request: Request, db: Session = Depends(get_db)):
+async def meta_status(request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
     raw = await request.body()
     secret = os.getenv("PARENT_WHATSAPP_APP_SECRET")
     signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest() if secret else None
     if not same_secret(signature, request.headers.get("x-hub-signature-256")):
         raise HTTPException(401, "Invalid webhook signature")
+    if len(raw) > 1_000_000:
+        raise HTTPException(413, "Webhook body too large")
     try:
         payload = json.loads(raw)
     except (ValueError, UnicodeError):
         raise HTTPException(400, "Invalid webhook body") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Invalid webhook body")
 
     rank = {"accepted": 1, "sent": 2, "failed": 3, "delivered": 4, "read": 5}
     expected_phone_id = os.getenv("PARENT_WHATSAPP_PHONE_NUMBER_ID")
+    wake = False
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             value = change.get("value", {})
             if (change.get("field") != "messages" or not expected_phone_id
                     or value.get("metadata", {}).get("phone_number_id") != expected_phone_id):
                 continue
+            # The same Meta number receives teacher attendance messages; Meta allows one callback per app.
+            if teacher_whatsapp.enabled():
+                for message in value.get("messages", []):
+                    if isinstance(message, dict):
+                        wake = teacher_whatsapp.ingest_message(db, message) or wake
             for receipt in value.get("statuses", []):
                 state = receipt.get("status")
                 provider_id = receipt.get("id")
@@ -361,6 +372,8 @@ async def meta_status(request: Request, db: Session = Depends(get_db)):
                 token = receipt.get("biz_opaque_callback_data")
                 if row is None and token:
                     row = db.query(ParentDelivery).filter_by(claim_token=token).with_for_update().one_or_none()
+                if row is None and teacher_whatsapp.reconcile_receipt(db, receipt):
+                    continue
                 if row is None or row.provider_id not in (None, provider_id):
                     continue
                 if digest("+" + receipt.get("recipient_id", "")) != row.phone_hash:
@@ -369,4 +382,6 @@ async def meta_status(request: Request, db: Session = Depends(get_db)):
                     row.provider_id = provider_id
                     set_status(row, state, "provider_delivery_failed" if state == "failed" else None)
     db.commit()
+    if wake:  # after commit, so n8n can claim the stored message
+        background.add_task(teacher_whatsapp.wake_worker)
     return {"received": True}

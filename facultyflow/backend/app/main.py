@@ -13,7 +13,8 @@ from .config import CORS_ORIGINS
 from .database import Base, engine
 from .routers import (
     advisories, assistant, attendance, auth_routes, courses, marks, ocr_attendance,
-    parent_notifications, phase1_academic, phase2_schedule, phase3_academics, phase4_support, reports, whatsapp,
+    parent_notifications, phase1_academic, phase2_schedule, phase3_academics, phase4_support, reports,
+    teacher_whatsapp, whatsapp,
 )
 
 # Setup structured logging
@@ -193,7 +194,7 @@ def health():
 
 for r in (
     auth_routes, courses, attendance, marks, advisories, reports, assistant, whatsapp, ocr_attendance,
-    phase1_academic, phase2_schedule, phase3_academics, phase4_support, parent_notifications,
+    phase1_academic, phase2_schedule, phase3_academics, phase4_support, parent_notifications, teacher_whatsapp,
 ):
     app.include_router(r.router, prefix="/api")
 
