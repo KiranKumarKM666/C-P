@@ -1,3 +1,12 @@
+# Build the React frontend
+FROM node:20-alpine AS frontend-build
+WORKDIR /src/frontend-react
+COPY frontend-react/package*.json ./
+RUN npm ci
+COPY frontend-react/ ./
+RUN npm run build
+
+# Lightweight production runtime
 FROM python:3.11-slim
 
 WORKDIR /app
@@ -10,13 +19,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     build-essential \
     libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
+    && rm-rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt /app/backend/requirements.txt
 RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 
 COPY backend /app/backend
-COPY frontend /app/frontend
+COPY --from=frontend-build /src/frontend /app/frontend
 
 WORKDIR /app/backend
 
