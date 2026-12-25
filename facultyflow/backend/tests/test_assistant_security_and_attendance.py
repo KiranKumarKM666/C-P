@@ -98,7 +98,7 @@ def test_rbac_matrix_and_per_role_permissions(assistant_env):
 
     stu_hdr = _login(client, "3br25ai001@student.college.edu", STUDENT_PW)
     likitha_hdr = _login(client, "likitha@bitm.edu", FACULTY_PW)  # 1BMDA301 only
-    tukaram_hdr = _login(client, "tukaram@bitm.edu", FACULTY_PW)  # 1BAI303 + 1BAI30CP
+    tukaram_hdr = _login(client, "tukaram@bitm.edu", FACULTY_PW)  # 1BAI303
     hod_hdr = _login(client, "hod@college.edu", ADMIN_PW)
     prin_hdr = _login(client, "principal@bitm.edu", PRINCIPAL_PW)
 
@@ -125,6 +125,17 @@ def test_rbac_matrix_and_per_role_permissions(assistant_env):
     assert client.get(f"/api/assistant/attendance-report?course_id={courses['1BAI302']}", headers=likitha_hdr).status_code == 403
     assert client.get("/api/assistant/department-data?topic=summary", headers=likitha_hdr).status_code == 403
     # Ambiguous scope when faculty owns 2 courses and omits course_id
+    with Session(engine) as db:
+        tuk_user = db.query(User).filter(User.email == "tukaram@bitm.edu").first()
+        assert tuk_user is not None
+        extra_course = Course(
+            course_name="Java Lab Extra",
+            course_code="1BAI303E",
+            semester=3,
+            faculty_id=tuk_user.user_id,
+        )
+        db.add(extra_course)
+        db.commit()
     amb = client.post("/api/assistant/attendance/preview", headers=tukaram_hdr, json={"present_ids": ["001"]})
     assert amb.status_code == 400 and "AMBIGUOUS_SCOPE" in amb.json()["detail"]
 

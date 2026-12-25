@@ -19,7 +19,7 @@ import { useTheme } from "../context/ThemeContext";
 const DEMO_ACCOUNTS = [
   { label: "HOD / Admin", email: "hod@college.edu", role: "AI & ML Dept Head", badge: "pill-lilac" },
   { label: "Ms. Likitha", email: "likitha@bitm.edu", role: "1BMDA301 · Maths", badge: "pill-green" },
-  { label: "Mr. Tukaram", email: "tukaram@bitm.edu", role: "1BAI303 · Java / CP", badge: "pill-green" },
+  { label: "Mr. Tukaram", email: "tukaram@bitm.edu", role: "1BAI303 · Java", badge: "pill-green" },
   { label: "Sem III B Student", email: "3br25ai001@student.college.edu", role: "3BR25AI001 Student", badge: "pill-amber" },
 ];
 

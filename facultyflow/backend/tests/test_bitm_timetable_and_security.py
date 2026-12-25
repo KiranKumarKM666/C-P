@@ -120,7 +120,8 @@ def test_bitm_weekly_and_today_timetable_exact_contract(bitm_env):
     assert set(legend_by_code.keys()) == {s["course_code"] for s in BITM_SUBJECTS}
     assert legend_by_code["1BAI308L"]["staff_display"] == "Ms. Shruthi A / Ms. Ashwini"
     assert legend_by_code["1BAI30CP"]["display_code"] == ""
-    assert legend_by_code["1BAI30CP"]["staff_display"] == "Mr. Tukaram"
+    assert legend_by_code["1BAI30CP"]["course_name"] == "Community Project"
+    assert legend_by_code["1BAI30CP"]["staff_display"] == "Mr. B Aravind"
     assert legend_by_code["1BAI30PR"]["display_code"] == ""
     assert legend_by_code["1BAI30PR"]["staff_display"] == ""
     assert legend_by_code["1BAI30NY"]["display_code"] == ""
@@ -189,20 +190,20 @@ def test_bitm_weekly_and_today_timetable_exact_contract(bitm_env):
     assert today_json["periods"][5]["course_code"] == "1BAI308L"
     assert today_json["periods"][5]["batch"] == "B2"
 
-    # Multi-period override duration preservation (Fri CP P5-P6 moved to P3 -> period_start=3, period_end=4)
+    # Multi-period override duration preservation (Fri Community Project P5-P6 moved to P3 -> period_start=3, period_end=4)
     hod_hdr = _login(client, "hod@college.edu", ADMIN_PW)
     cp_slot_id = fri[4]["slot_id"]
     with Session(engine) as db:
-        tukaram = db.query(User).filter(User.email == "tukaram@bitm.edu").first()
+        aravind = db.query(User).filter(User.email == "aravind@bitm.edu").first()
         cp_off = db.query(CourseOffering).filter(CourseOffering.offering_id == fri[4]["offering_id"]).first()
-        assert tukaram is not None and cp_off is not None
+        assert aravind is not None and cp_off is not None
         ov_res = client.post("/api/schedule-overrides", headers=hod_hdr, json={
             "slot_id": cp_slot_id,
             "date": "2026-09-11",
             "actual_period": 3,
             "actual_offering_id": cp_off.offering_id,
-            "actual_faculty_id": tukaram.user_id,
-            "reason": "Rescheduled CP block",
+            "actual_faculty_id": aravind.user_id,
+            "reason": "Rescheduled Community Project block",
         })
         assert ov_res.status_code == 201, ov_res.text
 

@@ -185,11 +185,11 @@ BITM_SUBJECTS: list[dict[str, Any]] = [
     {
         "course_code": "1BAI30CP",
         "display_code": "",
-        "course_name": "Competitive Programming",
-        "short_label": "CP",
-        "staff_display": "Mr. Tukaram",
-        "staff_email": "tukaram@bitm.edu",
-        "user_name": "Mr. Tukaram",
+        "course_name": "Community Project",
+        "short_label": "Community Project",
+        "staff_display": "Mr. B Aravind",
+        "staff_email": "aravind@bitm.edu",
+        "user_name": "Mr. B Aravind",
         "category": "Activity",
     },
     {
@@ -259,7 +259,7 @@ BITM_WEEKLY_SLOTS: list[tuple[int, int, int, str, bool, str | None, str | None]]
     (4, 2, 2, "1BAI302", False, None, None),
     (4, 3, 3, "1BAI303", False, None, None),
     (4, 4, 4, "1BAI304", False, None, None),
-    (4, 5, 6, "1BAI30CP", False, None, "Competitive Programming"),
+    (4, 5, 6, "1BAI30CP", False, None, "Community Project"),
     (4, 7, 7, "1BAI30PR", False, None, "Proctoring"),
     (4, 8, 8, "1BAI30NY", False, None, "NSS / Physical Education / Yoga"),
 ]

@@ -4,7 +4,7 @@ AI-assisted attendance, internal marks (CIE), deficit detection, advisories, tim
 ## Institutional Curriculum (BITM AI & ML — Sem III B)
 - **Institution**: Ballari Institute of Technology & Management (BITM)
 - **Department**: AI & ML (`2026-2027 Odd`, Section `III B`, Room `LH-3 APG-BLOCK 2nd Floor`, W.E.F `07.09.2026`)
-- **Subjects**: `1BMDA301`, `1BAI302`, `1BAI303`, `1BAI304`, `1BAI305`, `1BBFE309`, `1BAI306L`, `1BAI307L`, `1BAI308L`, plus `CP`, `Proctoring`, and `NSS/PE/YOGA`.
+- **Subjects**: `1BMDA301`, `1BAI302`, `1BAI303`, `1BAI304`, `1BAI305`, `1BBFE309`, `1BAI306L`, `1BAI307L`, `1BAI308L`, plus `Community Project`, `Proctoring`, and `NSS/PE/YOGA`.
 
 ## Run it
 ```bash
@@ -21,7 +21,7 @@ Open http://localhost:8000 (app) or http://localhost:8000/docs (API docs).
 - `SEED_DEMO_DATA=true` (non-production only) enables `app.seed` demo cohort seeding (`3BR25AI001`..`3BR25AI015`).
 - Override default dev seed passwords via `SEED_ADMIN_PASSWORD`, `SEED_FACULTY_PASSWORD`, and `SEED_STUDENT_PASSWORD` (dev defaults when `SEED_DEMO_DATA=true` and `ENVIRONMENT != "production"`: `BitmAdmin@2026` / `BitmFaculty@2026` / `BitmStudent@2026`).
 - In `ENVIRONMENT=production`, unconfigured seed passwords are generated cryptographically at random.
-- Staff accounts include `hod@college.edu` (HOD/Admin) and BITM AI & ML faculty (`likitha@bitm.edu`, `mallikarjuna@bitm.edu`, `tukaram@bitm.edu`, `praveen.ctm@bitm.edu`, `vidyavathi@bitm.edu`, `javeriya@bitm.edu`, `veerendra@bitm.edu`, `hemasai@bitm.edu`, `shruthi.a@bitm.edu`, `proctor.aiml@bitm.edu`, `lakshmireddy@bitm.edu`).
+- Staff accounts include `hod@college.edu` (HOD/Admin) and BITM AI & ML faculty (`likitha@bitm.edu`, `mallikarjuna@bitm.edu`, `tukaram@bitm.edu`, `praveen.ctm@bitm.edu`, `vidyavathi@bitm.edu`, `javeriya@bitm.edu`, `veerendra@bitm.edu`, `hemasai@bitm.edu`, `shruthi.a@bitm.edu`, `aravind@bitm.edu`, `proctor.aiml@bitm.edu`, `lakshmireddy@bitm.edu`).
 
 ## AI providers (.env)
 `AI_PROVIDER=mock` (default, no key), `gemini`, `openai` or `ollama` (local, best for privacy).
