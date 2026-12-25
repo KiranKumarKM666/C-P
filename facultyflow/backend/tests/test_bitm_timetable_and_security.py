@@ -707,3 +707,24 @@ def test_password_reset_token_revocation_and_entrypoint_demo_reset(bitm_env, mon
     _login(client, "likitha@bitm.edu", "BitmFaculty@2026")
     _login(client, "3br25ai001@student.college.edu", "BitmStudent@2026")
 
+    # 3. ensure_bitm_curriculum upgrades legacy weak hashes (admin123/student123) even in production without RESET_DEMO_PASSWORDS
+    with Session(engine) as db:
+        hod_row = db.query(User).filter(User.email == "hod@college.edu").first()
+        stu_row = db.query(User).filter(User.email == "3br25ai001@student.college.edu").first()
+        assert hod_row is not None and stu_row is not None
+        hod_row.password_hash = hash_password("admin123")
+        stu_row.password_hash = hash_password("student123")
+        db.commit()
+
+    monkeypatch.setenv("RESET_DEMO_PASSWORDS", "false")
+    monkeypatch.setenv("SEED_DEMO_DATA", "true")
+    monkeypatch.setattr(app_seed, "ENVIRONMENT", "production")
+    ep.init_db()
+
+    _login(client, "hod@college.edu", "BitmAdmin@2026")
+    _login(client, "3br25ai001@student.college.edu", "BitmStudent@2026")
+
+    # 4. Forgot-password rejects invalid email with 422
+    assert client.post("/api/auth/forgot-password", json={"email": "not-an-email", "reason": "test"}).status_code == 422
+
+

@@ -1416,14 +1416,16 @@ export default function Governance({ defaultTab = "roster" }) {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              const cleanName = uName.trim();
+              const cleanEmail = uEmail.trim().toLowerCase();
               try {
                 if (editingUser) {
-                  const body = { name: uName, email: uEmail, role: uRole };
+                  const body = { name: cleanName, email: cleanEmail, role: uRole };
                   if (uPass) body.password = uPass;
                   await api(`/users/${editingUser.user_id}`, { method: "PUT", body });
-                  setToast({ msg: `Updated ${uEmail}.`, type: "success" });
+                  setToast({ msg: `Updated ${cleanEmail}.`, type: "success" });
                 } else {
-                  await api("/users", { method: "POST", body: { name: uName, email: uEmail, role: uRole, password: uPass } });
+                  await api("/users", { method: "POST", body: { name: cleanName, email: cleanEmail, role: uRole, password: uPass } });
                   setToast({ msg: "Account created.", type: "success" });
                 }
                 setEditingUser(null);

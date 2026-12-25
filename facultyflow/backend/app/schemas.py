@@ -393,6 +393,11 @@ class PasswordResetRequestIn(BaseModel):
     email: str
     reason: str | None = None
 
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, v: str) -> str:
+        return _clean_email(v)
+
 
 class PasswordResetResolveIn(BaseModel):
     new_password: str = Field(min_length=6)

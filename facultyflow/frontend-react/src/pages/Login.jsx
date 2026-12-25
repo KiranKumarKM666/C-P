@@ -430,10 +430,17 @@ export default function Login() {
           {error && (
             <div
               role="alert"
-              className="p-3 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] border border-[var(--pink-err-ink)]/25 text-xs font-medium flex items-center gap-2"
+              className="p-3 rounded-xl bg-[var(--pink-err-bg)] text-[var(--pink-err-ink)] border border-[var(--pink-err-ink)]/25 text-xs font-medium flex items-start gap-2"
             >
-              <IconAlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
+              <IconAlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div>{error}</div>
+                {mode === "signin" && /incorrect email or password/i.test(error) && (
+                  <div className="text-[11px] opacity-90 font-normal">
+                    Verify your email, check Caps Lock, or use the <span className="font-semibold">Reset Access</span> tab if your password needs updating.
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -716,7 +723,7 @@ export default function Login() {
           )}
 
           {mode === "forgot" && (
-            <form onSubmit={handleForgot} className="space-y-4">
+            <form onSubmit={handleForgot} noValidate className="space-y-4">
               <div>
                 <label htmlFor="forgot-email" className="block text-xs font-semibold mb-1.5 text-[var(--ink-body)]">
                   Registered Email
@@ -725,8 +732,13 @@ export default function Login() {
                   id="forgot-email"
                   type="email"
                   required
+                  aria-invalid={Boolean(fieldErrors.forgotEmail)}
+                  aria-describedby={fieldErrors.forgotEmail ? "forgot-email-err" : undefined}
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (fieldErrors.forgotEmail) setFieldErrors((p) => ({ ...p, forgotEmail: "" }));
+                  }}
                   className="field-input min-h-[44px]"
                   placeholder="likitha@bitm.edu"
                 />

@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .auth import hash_password
+from .auth import hash_password, verify_password
 from .config import (
     ENVIRONMENT,
     SEED_ADMIN_PASSWORD,
@@ -287,7 +287,7 @@ LEGACY_FACULTY_EMAILS = ("meera@college.edu", "ravi@college.edu")
 
 
 def resolve_seed_password(env_name: str, dev_default: str, *, allow_default: bool = False) -> str:
-    """Resolve seed password from env; allow configured dev defaults outside production or on explicit reset."""
+    """Resolve seed password from env; allow configured defaults when explicitly enabled or outside production."""
     configured = os.getenv(env_name, "").strip()
     if configured:
         return configured
@@ -299,9 +299,16 @@ def resolve_seed_password(env_name: str, dev_default: str, *, allow_default: boo
         return SEED_STUDENT_PASSWORD
 
     seed_demo = os.getenv("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
-    if allow_default or (ENVIRONMENT not in ("production", "staging", "railway") and seed_demo):
+    if allow_default or seed_demo or ENVIRONMENT not in ("production", "staging", "railway"):
         return dev_default
     return secrets.token_urlsafe(16)
+
+
+LEGACY_WEAK_PASSWORDS = ("admin123", "faculty123", "student123")
+
+
+def _has_legacy_weak_password(user: User) -> bool:
+    return any(verify_password(weak, user.password_hash) for weak in LEGACY_WEAK_PASSWORDS)
 
 
 def sync_bitm_students_from_anchor(
@@ -669,10 +676,11 @@ def _is_user_referenced(db: Session, user_id: int) -> bool:
 
 def ensure_bitm_curriculum(db: Session) -> dict[str, Course]:
     """Idempotently provision BITM AI & ML Sem III B curriculum & migrate legacy CS301/CS302."""
-    admin_pw = resolve_seed_password("SEED_ADMIN_PASSWORD", "BitmAdmin@2026")
-    faculty_pw = resolve_seed_password("SEED_FACULTY_PASSWORD", "BitmFaculty@2026")
+    admin_pw = resolve_seed_password("SEED_ADMIN_PASSWORD", "BitmAdmin@2026", allow_default=True)
+    faculty_pw = resolve_seed_password("SEED_FACULTY_PASSWORD", "BitmFaculty@2026", allow_default=True)
+    student_pw = resolve_seed_password("SEED_STUDENT_PASSWORD", "BitmStudent@2026", allow_default=True)
 
-    hod = db.query(User).filter(func.lower(User.email) == "hod@college.edu").first()
+    hod = db.query(User).filter(func.lower(func.trim(User.email)) == "hod@college.edu").first()
     if not hod:
         hod = User(
             name="Dr. HOD — AI & ML",
@@ -684,13 +692,19 @@ def ensure_bitm_curriculum(db: Session) -> dict[str, Course]:
         )
         db.add(hod)
         db.flush()
+    else:
+        hod.is_active = True
+        if _has_legacy_weak_password(hod):
+            hod.password_hash = hash_password(admin_pw)
+            hod.token_version = int(hod.token_version or 1) + 1
+            hod.password_changed_at = dt.datetime.now(dt.UTC)
 
     faculty_by_email: dict[str, User] = {}
     for subj in BITM_SUBJECTS:
         email = subj["staff_email"].strip().lower()
         if email in faculty_by_email:
             continue
-        fac = db.query(User).filter(func.lower(User.email) == email).first()
+        fac = db.query(User).filter(func.lower(func.trim(User.email)) == email).first()
         if not fac:
             fac = User(
                 name=subj["user_name"],
@@ -705,6 +719,10 @@ def ensure_bitm_curriculum(db: Session) -> dict[str, Course]:
         else:
             fac.name = subj["user_name"]
             fac.is_active = True
+            if _has_legacy_weak_password(fac):
+                fac.password_hash = hash_password(faculty_pw)
+                fac.token_version = int(fac.token_version or 1) + 1
+                fac.password_changed_at = dt.datetime.now(dt.UTC)
         faculty_by_email[email] = fac
 
     courses_by_code: dict[str, Course] = {}
@@ -838,6 +856,15 @@ def ensure_bitm_curriculum(db: Session) -> dict[str, Course]:
 
     # Pre-enroll every student from 1BAI305 (DSA) into all 12 BITM courses
     sync_bitm_students_from_anchor(db, courses_by_code)
+
+    # Upgrade any legacy weak demo hashes on seeded cohort student accounts
+    cohort_emails = [f"{usn.lower()}@student.college.edu" for usn, _ in SEED_STUDENTS_COHORT]
+    for stu_user in db.query(User).filter(func.lower(func.trim(User.email)).in_(cohort_emails)).all():
+        if _has_legacy_weak_password(stu_user):
+            stu_user.password_hash = hash_password(student_pw)
+            stu_user.is_active = True
+            stu_user.token_version = int(stu_user.token_version or 1) + 1
+            stu_user.password_changed_at = dt.datetime.now(dt.UTC)
 
     # Retire or remove legacy faculty accounts (meera@college.edu, ravi@college.edu)
     for leg_email in LEGACY_FACULTY_EMAILS:

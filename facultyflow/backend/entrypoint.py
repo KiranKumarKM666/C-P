@@ -42,13 +42,14 @@ def init_db() -> None:
             else:
                 ensure_bitm_curriculum(db)
 
-            if os.getenv("RESET_DEMO_PASSWORDS", "").strip().lower() in ("1", "true", "yes"):
+            reset_demo_pws = os.getenv("RESET_DEMO_PASSWORDS", "").strip().lower() in ("1", "true", "yes")
+            if reset_demo_pws or seed_enabled:
                 now_utc = dt.datetime.now(dt.UTC)
                 admin_pw = resolve_seed_password("SEED_ADMIN_PASSWORD", "BitmAdmin@2026", allow_default=True)
                 faculty_pw = resolve_seed_password("SEED_FACULTY_PASSWORD", "BitmFaculty@2026", allow_default=True)
                 student_pw = resolve_seed_password("SEED_STUDENT_PASSWORD", "BitmStudent@2026", allow_default=True)
 
-                hod = db.query(User).filter(func.lower(User.email) == "hod@college.edu").first()
+                hod = db.query(User).filter(func.lower(func.trim(User.email)) == "hod@college.edu").first()
                 if not hod:
                     hod = User(
                         name="Dr. HOD — AI & ML",
@@ -60,7 +61,7 @@ def init_db() -> None:
                         password_changed_at=now_utc,
                     )
                     db.add(hod)
-                else:
+                elif reset_demo_pws:
                     hod.password_hash = hash_password(admin_pw)
                     hod.role = "admin"
                     hod.is_active = True
@@ -73,7 +74,7 @@ def init_db() -> None:
                     if em in seen_emails:
                         continue
                     seen_emails.add(em)
-                    fac = db.query(User).filter(func.lower(User.email) == em).first()
+                    fac = db.query(User).filter(func.lower(func.trim(User.email)) == em).first()
                     if not fac:
                         fac = User(
                             name=subj["user_name"],
@@ -85,7 +86,7 @@ def init_db() -> None:
                             password_changed_at=now_utc,
                         )
                         db.add(fac)
-                    else:
+                    elif reset_demo_pws:
                         fac.password_hash = hash_password(faculty_pw)
                         fac.role = "faculty"
                         fac.is_active = True
@@ -94,7 +95,7 @@ def init_db() -> None:
 
                 for idx, (usn, nm) in enumerate(SEED_STUDENTS_COHORT):
                     stu_em = f"{usn.lower()}@student.college.edu"
-                    stu_user = db.query(User).filter(func.lower(User.email) == stu_em).first()
+                    stu_user = db.query(User).filter(func.lower(func.trim(User.email)) == stu_em).first()
                     if stu_user is None and idx == 0:
                         stu_user = User(
                             name=nm,
@@ -106,7 +107,7 @@ def init_db() -> None:
                             password_changed_at=now_utc,
                         )
                         db.add(stu_user)
-                    elif stu_user is not None:
+                    elif stu_user is not None and reset_demo_pws:
                         stu_user.password_hash = hash_password(student_pw)
                         stu_user.role = "student"
                         stu_user.is_active = True
@@ -114,7 +115,10 @@ def init_db() -> None:
                         stu_user.password_changed_at = now_utc
 
                 db.commit()
-                print("[DEPLOY] Seeded admin/faculty/student passwords synchronized explicitly.")
+                if reset_demo_pws:
+                    print("[DEPLOY] Seeded admin/faculty/student passwords synchronized explicitly.")
+                else:
+                    print("[DEPLOY] Demo admin/faculty/student accounts ensured cleanly.")
 
             # Auto-provision a default CourseOffering for any Course missing one so resources/sessions never fail
             from app.models import Course, CourseOffering

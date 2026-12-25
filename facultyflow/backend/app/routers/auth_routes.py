@@ -47,7 +47,10 @@ def settings_dict() -> dict[str, float]:
 
 @router.post("/auth/login")
 def login(body: LoginIn, db: Annotated[Session, Depends(get_db)]) -> dict[str, object]:
-    user = db.query(User).filter(func.lower(User.email) == body.email.strip().lower()).first()
+    clean_email = body.email.strip().lower()
+    if not clean_email or not body.password:
+        raise HTTPException(401, "Incorrect email or password")
+    user = db.query(User).filter(func.lower(func.trim(User.email)) == clean_email).first()
     if not user or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, "Incorrect email or password")
     if not user.is_active:
@@ -297,7 +300,7 @@ def resolve_password_request(
     if len(body.new_password.encode("utf-8")) > 72:
         raise HTTPException(422, "Password cannot exceed 72 bytes")
     clean_email = (request.email or "").strip().lower()
-    user = db.query(User).filter(func.lower(User.email) == clean_email).first()
+    user = db.query(User).filter(func.lower(func.trim(User.email)) == clean_email).first()
     if not user:
         request.status = "Account not found"
         db.commit()
