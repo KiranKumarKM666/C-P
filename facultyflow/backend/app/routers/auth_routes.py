@@ -294,12 +294,17 @@ def resolve_password_request(
     request = db.get(PasswordResetRequest, request_id)
     if not request:
         raise HTTPException(404, "Request not found")
-    user = db.query(User).filter(User.email == request.email).first()
+    if len(body.new_password.encode("utf-8")) > 72:
+        raise HTTPException(422, "Password cannot exceed 72 bytes")
+    clean_email = (request.email or "").strip().lower()
+    user = db.query(User).filter(func.lower(User.email) == clean_email).first()
     if not user:
         request.status = "Account not found"
         db.commit()
         return {"resolved": False, "status": request.status}
     user.password_hash = hash_password(body.new_password)
+    user.token_version = int(user.token_version or 1) + 1
+    user.password_changed_at = datetime.now(UTC)
     request.status = "Resolved"
     db.commit()
     return {"resolved": True, "status": "Resolved"}

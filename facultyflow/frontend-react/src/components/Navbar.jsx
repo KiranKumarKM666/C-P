@@ -86,8 +86,8 @@ export default function Navbar() {
         { to: "/reports", label: "Reports", Icon: IconFileText },
         ...(isCredentialAuthorized(user)
           ? [
-              { to: "/credentials", label: "Credentials", Icon: IconFolderLock },
-              { to: "/document-registry", label: "Registry", Icon: IconDatabase },
+              { to: "/credentials", label: "Student Credentials", Icon: IconFolderLock },
+              { to: "/document-registry", label: "Document Registry", Icon: IconDatabase },
             ]
           : []),
         ...(isAdmin ? [{ to: "/admin", label: "Admin", Icon: IconShield }] : []),

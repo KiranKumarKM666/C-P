@@ -1,3 +1,4 @@
+import datetime as dt
 import os
 import subprocess
 import sys
@@ -25,6 +26,7 @@ def init_db() -> None:
         from app.models import User
         from app.seed import (
             BITM_SUBJECTS,
+            SEED_STUDENTS_COHORT,
             ensure_bitm_curriculum,
             resolve_seed_password,
             seed_if_empty,
@@ -41,26 +43,78 @@ def init_db() -> None:
                 ensure_bitm_curriculum(db)
 
             if os.getenv("RESET_DEMO_PASSWORDS", "").strip().lower() in ("1", "true", "yes"):
-                admin_pw = resolve_seed_password("SEED_ADMIN_PASSWORD", "BitmAdmin@2026")
-                faculty_pw = resolve_seed_password("SEED_FACULTY_PASSWORD", "BitmFaculty@2026")
+                now_utc = dt.datetime.now(dt.UTC)
+                admin_pw = resolve_seed_password("SEED_ADMIN_PASSWORD", "BitmAdmin@2026", allow_default=True)
+                faculty_pw = resolve_seed_password("SEED_FACULTY_PASSWORD", "BitmFaculty@2026", allow_default=True)
+                student_pw = resolve_seed_password("SEED_STUDENT_PASSWORD", "BitmStudent@2026", allow_default=True)
+
                 hod = db.query(User).filter(func.lower(User.email) == "hod@college.edu").first()
-                if hod:
+                if not hod:
+                    hod = User(
+                        name="Dr. HOD — AI & ML",
+                        email="hod@college.edu",
+                        role="admin",
+                        password_hash=hash_password(admin_pw),
+                        is_active=True,
+                        token_version=1,
+                        password_changed_at=now_utc,
+                    )
+                    db.add(hod)
+                else:
                     hod.password_hash = hash_password(admin_pw)
                     hod.role = "admin"
                     hod.is_active = True
-                seen_emails = set()
+                    hod.token_version = int(hod.token_version or 1) + 1
+                    hod.password_changed_at = now_utc
+
+                seen_emails: set[str] = set()
                 for subj in BITM_SUBJECTS:
                     em = subj["staff_email"].strip().lower()
                     if em in seen_emails:
                         continue
                     seen_emails.add(em)
                     fac = db.query(User).filter(func.lower(User.email) == em).first()
-                    if fac:
+                    if not fac:
+                        fac = User(
+                            name=subj["user_name"],
+                            email=em,
+                            role="faculty",
+                            password_hash=hash_password(faculty_pw),
+                            is_active=True,
+                            token_version=1,
+                            password_changed_at=now_utc,
+                        )
+                        db.add(fac)
+                    else:
                         fac.password_hash = hash_password(faculty_pw)
                         fac.role = "faculty"
                         fac.is_active = True
+                        fac.token_version = int(fac.token_version or 1) + 1
+                        fac.password_changed_at = now_utc
+
+                for idx, (usn, nm) in enumerate(SEED_STUDENTS_COHORT):
+                    stu_em = f"{usn.lower()}@student.college.edu"
+                    stu_user = db.query(User).filter(func.lower(User.email) == stu_em).first()
+                    if stu_user is None and idx == 0:
+                        stu_user = User(
+                            name=nm,
+                            email=stu_em,
+                            role="student",
+                            password_hash=hash_password(student_pw),
+                            is_active=True,
+                            token_version=1,
+                            password_changed_at=now_utc,
+                        )
+                        db.add(stu_user)
+                    elif stu_user is not None:
+                        stu_user.password_hash = hash_password(student_pw)
+                        stu_user.role = "student"
+                        stu_user.is_active = True
+                        stu_user.token_version = int(stu_user.token_version or 1) + 1
+                        stu_user.password_changed_at = now_utc
+
                 db.commit()
-                print("[DEPLOY] Seeded admin/faculty passwords synchronized explicitly.")
+                print("[DEPLOY] Seeded admin/faculty/student passwords synchronized explicitly.")
 
             # Auto-provision a default CourseOffering for any Course missing one so resources/sessions never fail
             from app.models import Course, CourseOffering

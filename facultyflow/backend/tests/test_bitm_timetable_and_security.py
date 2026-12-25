@@ -654,3 +654,56 @@ def test_dsa_cohort_sync_across_all_subjects_and_mark_all_subjects_absent(bitm_e
     assert client.post("/api/attendance/all-subjects", headers=likitha_hdr, json={
         "date": "2026-09-07", "period": 1, "present_usns": ["001"], "use_scheduled_periods": True,
     }).status_code == 400
+
+
+def test_password_reset_token_revocation_and_entrypoint_demo_reset(bitm_env, monkeypatch: pytest.MonkeyPatch):
+    client, engine = bitm_env
+    hod_hdr = _login(client, "hod@college.edu", ADMIN_PW)
+    stu_hdr = _login(client, "3br25ai001@student.college.edu", STUDENT_PW)
+
+    # 1. Resolving a password reset revokes prior JWTs and rejects >72-byte passwords
+    fp = client.post("/api/auth/forgot-password", json={"email": "3br25ai001@student.college.edu", "reason": "Reset"})
+    assert fp.status_code == 202
+    reqs = client.get("/api/auth/password-requests", headers=hod_hdr).json()
+    pending = next(r for r in reqs if r["email"] == "3br25ai001@student.college.edu" and r["status"] == "Pending")
+
+    too_long = client.post(
+        f"/api/auth/password-requests/{pending['request_id']}/resolve",
+        headers=hod_hdr,
+        json={"new_password": "A" * 73},
+    )
+    assert too_long.status_code == 422
+
+    ok_res = client.post(
+        f"/api/auth/password-requests/{pending['request_id']}/resolve",
+        headers=hod_hdr,
+        json={"new_password": "NewStudent@2026"},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["resolved"] is True
+    # Old student JWT must now be rejected (token_version incremented)
+    assert client.get("/api/auth/me", headers=stu_hdr).status_code == 401
+    _login(client, "3br25ai001@student.college.edu", "NewStudent@2026")
+
+    # 2. RESET_DEMO_PASSWORDS=true in entrypoint.init_db() synchronizes admin, faculty, and student defaults
+    import app.database as app_db
+    import app.seed as app_seed
+    import entrypoint as ep
+    from sqlalchemy.orm import sessionmaker
+
+    monkeypatch.delenv("SEED_ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("SEED_FACULTY_PASSWORD", raising=False)
+    monkeypatch.delenv("SEED_STUDENT_PASSWORD", raising=False)
+    monkeypatch.setattr(app_seed, "SEED_ADMIN_PASSWORD", "")
+    monkeypatch.setattr(app_seed, "SEED_FACULTY_PASSWORD", "")
+    monkeypatch.setattr(app_seed, "SEED_STUDENT_PASSWORD", "")
+    monkeypatch.setenv("RESET_DEMO_PASSWORDS", "true")
+    monkeypatch.setattr(app_db, "engine", engine)
+    monkeypatch.setattr(app_db, "SessionLocal", sessionmaker(bind=engine, autoflush=False, autocommit=False))
+
+    ep.init_db()
+
+    _login(client, "hod@college.edu", "BitmAdmin@2026")
+    _login(client, "likitha@bitm.edu", "BitmFaculty@2026")
+    _login(client, "3br25ai001@student.college.edu", "BitmStudent@2026")
+

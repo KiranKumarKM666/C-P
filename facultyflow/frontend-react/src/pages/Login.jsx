@@ -190,9 +190,17 @@ export default function Login() {
   const handleForgot = async (e) => {
     e.preventDefault();
     setError("");
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      const msg = "Enter a valid registered email address.";
+      setFieldErrors({ forgotEmail: msg });
+      setError(msg);
+      return;
+    }
+    setFieldErrors({});
     setLoading(true);
     try {
-      await api("/auth/forgot-password", { method: "POST", body: { email, reason } });
+      await api("/auth/forgot-password", { method: "POST", body: { email: cleanEmail, reason } });
       setToast({ msg: "Password reset queued for HOD approval.", type: "success" });
       resetSecondaryFields();
       setMode("signin");

@@ -286,8 +286,8 @@ LEGACY_COURSE_CODES = ("CS301", "CS302")
 LEGACY_FACULTY_EMAILS = ("meera@college.edu", "ravi@college.edu")
 
 
-def resolve_seed_password(env_name: str, dev_default: str) -> str:
-    """Resolve seed password from env; allow configured dev defaults only outside production."""
+def resolve_seed_password(env_name: str, dev_default: str, *, allow_default: bool = False) -> str:
+    """Resolve seed password from env; allow configured dev defaults outside production or on explicit reset."""
     configured = os.getenv(env_name, "").strip()
     if configured:
         return configured
@@ -299,7 +299,7 @@ def resolve_seed_password(env_name: str, dev_default: str) -> str:
         return SEED_STUDENT_PASSWORD
 
     seed_demo = os.getenv("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
-    if ENVIRONMENT not in ("production", "staging", "railway") and seed_demo:
+    if allow_default or (ENVIRONMENT not in ("production", "staging", "railway") and seed_demo):
         return dev_default
     return secrets.token_urlsafe(16)
 
